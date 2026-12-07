@@ -42,4 +42,43 @@ assert.strictEqual(L.kindOf({ html: null, text: "글", image: null }), "text");
 // 자동 이름
 assert.strictEqual(L.autoName("table", new Date(2026, 11, 7, 14, 30)), "표 12-07 14:30");
 
+// 동기화 계획
+const U = "11111111-1111-4111-8111-111111111111", V = "22222222-2222-4222-8222-222222222222";
+const lc = (id, o) => Object.assign({ id, remoteSha: "a", dirty: false, updatedAt: 10 }, o);
+const ids = (l) => l.map((x) => x.id || x);
+// 새 원격 카드: 받는다
+let p = L.planSync([{ id: U, sha: "s1" }], [], [], { [U]: 5 });
+assert.deepStrictEqual([ids(p.download), ids(p.take), ids(p.upload)], [[U], [U], []]);
+// 같은 sha면 받지 않는다
+p = L.planSync([{ id: U, sha: "a" }], [lc(U)], [], {});
+assert.deepStrictEqual([p.download, p.upload, p.deleteLocal], [[], [], []]);
+// 로컬 새 카드(원격에 없음, remoteSha 없음): 올린다
+p = L.planSync([], [lc(U, { remoteSha: null, dirty: true })], [], {});
+assert.deepStrictEqual([ids(p.upload), p.deleteLocal], [[U], []]);
+// 로컬만 고침(sha 같음): 올린다
+p = L.planSync([{ id: U, sha: "a" }], [lc(U, { dirty: true })], [], {});
+assert.deepStrictEqual(ids(p.upload), [U]);
+// 양쪽 수정 충돌: 로컬이 새것이면 유지+올리기, 원격이 새것이면 받기
+p = L.planSync([{ id: U, sha: "b" }], [lc(U, { dirty: true, updatedAt: 20 })], [], { [U]: 15 });
+assert.deepStrictEqual([ids(p.keep), ids(p.take), ids(p.upload)], [[U], [], [U]]);
+p = L.planSync([{ id: U, sha: "b" }], [lc(U, { dirty: true, updatedAt: 20 })], [], { [U]: 25 });
+assert.deepStrictEqual([ids(p.keep), ids(p.take), ids(p.upload)], [[], [U], []]);
+// 로컬이 깨끗하면 원격 변경은 무조건 받는다(로컬 updatedAt이 더 커도)
+p = L.planSync([{ id: U, sha: "b" }], [lc(U, { updatedAt: 99 })], [], { [U]: 15 });
+assert.deepStrictEqual([ids(p.take), p.upload], [[U], []]);
+// 아직 받아 보기 전(remoteUpdated 없음)에는 download만, 올리지 않는다
+p = L.planSync([{ id: U, sha: "b" }], [lc(U, { dirty: true })], [], {});
+assert.deepStrictEqual([ids(p.download), p.take, p.keep, p.upload], [[U], [], [], []]);
+// 원격 삭제: 로컬이 깨끗하면 지우고, dirty면 sha를 비우고 다시 올린다
+p = L.planSync([], [lc(U)], [], {});
+assert.deepStrictEqual([p.deleteLocal, p.upload], [[U], []]);
+p = L.planSync([], [lc(U, { dirty: true })], [], {});
+assert.deepStrictEqual([p.deleteLocal, p.resetSha, p.upload], [[], [U], [U]]);
+// 로컬 삭제(삭제 목록): 원격에 있으면 그 sha로 지우고, 받지 않는다
+p = L.planSync([{ id: U, sha: "z" }], [], [{ id: U, sha: "a" }], {});
+assert.deepStrictEqual([p.download, p.deleteRemote, p.dropTombs], [[], [{ id: U, sha: "z" }], []]);
+// 삭제 목록인데 원격에 이미 없으면 목록에서만 뺀다
+p = L.planSync([], [], [{ id: V, sha: "a" }], {});
+assert.deepStrictEqual([p.deleteRemote, p.dropTombs], [[], [V]]);
+
 console.log("ok");

@@ -37,6 +37,7 @@ const viewport = $("viewport"), sizer = $("sizer"), boardEl = $("board");
 const menu = $("menu"), toast = $("toast"), confirmDlg = $("confirm"), viewer = $("viewer");
 
 let db = null, cards = [], board = { ...DEFAULTS }, loadError = false;
+let tombs = []; // 지운 카드 중 원격에 있던 것: { id, sha }[] (meta "tombstones")
 let query = "", selectMode = false;
 const selected = new Set();
 const els = new Map(); // id -> 카드 요소
@@ -96,11 +97,26 @@ function run(mode, fn) {
   });
 }
 const dbAll = () => run("readonly", (c, m, set) => { const r = c.getAll(); r.onsuccess = () => set(r.result); });
-const dbPut = (card) => run("readwrite", (c) => c.put(card));
-const dbDelete = (ids) => run("readwrite", (c) => ids.forEach((id) => c.delete(id)));
-const metaGet = () => run("readonly", (c, m, set) => { const r = m.get("board"); r.onsuccess = () => set(r.result); });
+// 동기화 표시는 여기 한 곳: 화면 쪽 dbPut은 updatedAt·dirty를 찍고, 동기화·복사 기록은 dbPutRaw로 그대로 저장
+const dbPutRaw = (card) => run("readwrite", (c) => c.put(card));
+const dbPut = (card) => {
+  card.updatedAt = Date.now();
+  card.dirty = true;
+  return dbPutRaw(card).then(syncSoon);
+};
+const tombsFor = (list) => list.filter((c) => c.remoteSha).map((c) => ({ id: c.id, sha: c.remoteSha }));
+function dbDelete(ids) {
+  const add = tombsFor(ids.map(byId).filter(Boolean));
+  tombs = tombs.filter((t) => !ids.includes(t.id)).concat(add);
+  return run("readwrite", (c, m) => { ids.forEach((id) => c.delete(id)); m.put(tombs, "tombstones"); }).then(syncSoon);
+}
+const metaGet = () => run("readonly", (c, m, set) => {
+  const r = m.get("board"), t = m.get("tombstones"), out = [];
+  r.onsuccess = () => { out[0] = r.result; };
+  t.onsuccess = () => { out[1] = t.result; set(out); };
+});
 const saveErrMsg = (err) => (err && err.name === "QuotaExceededError" ? MSG.quota : MSG.saveFail);
-const persist = (card) => dbPut(card).catch((e) => notify(saveErrMsg(e), true));
+const persist = (card, quiet) => (quiet ? dbPutRaw(card) : dbPut(card)).catch((e) => notify(saveErrMsg(e), true));
 // 저장 실패 시 카드를 before 값으로 되돌리고 다시 그린다. 성공 여부를 돌려준다
 async function commit(c, before) {
   try { await dbPut(c); return true; } catch (err) {
@@ -111,7 +127,12 @@ async function commit(c, before) {
     return false;
   }
 }
-const saveBoard = () => (db ? run("readwrite", (c, m) => m.put(board, "board")) : Promise.resolve()).catch((e) => notify(saveErrMsg(e), true));
+const putBoardRaw = () => (db ? run("readwrite", (c, m) => m.put(board, "board")) : Promise.resolve());
+// touch: 판 크기가 바뀐 저장만 동기화 대상(확대·정렬·보기·사이드바는 기기마다 다름)
+function saveBoard(touch) {
+  if (touch) { board.updatedAt = Date.now(); board.dirty = true; }
+  return putBoardRaw().then(touch ? syncSoon : undefined).catch((e) => notify(saveErrMsg(e), true));
+}
 
 /* ---------- 붙여넣은 HTML 정리 (신뢰하지 않는다) ---------- */
 const BAD_TAGS = "script,iframe,frame,frameset,object,embed,link,meta,base,form,input,button,select,textarea,noscript,title,template,foreignObject,animate,set";
@@ -125,7 +146,7 @@ function sanitizeOnce(html) {
       const k = a.name.toLowerCase();
       const v = a.value.replace(/[\u0000- ]/g, "").toLowerCase();
       const bad =
-        k.startsWith("on") || k === "srcdoc" || k === "srcset" || k === "background" || k === "poster" ||
+        k.startsWith("on") || k === "ping" || k === "srcdoc" || k === "srcset" || k === "background" || k === "poster" ||
         (URL_ATTRS.includes(k) && /^(javascript:|vbscript:|data:text\/html)/.test(v)) ||
         (k === "src" && !v.startsWith("data:image/"));
       if (bad) n.removeAttribute(a.name);
@@ -402,7 +423,7 @@ async function copyCard(card) {
     return;
   }
   card.copiedAt = Date.now();
-  persist(card);
+  persist(card, true); // 복사 기록만으로는 동기화(이미지 다시 올리기)를 일으키지 않는다
   document.querySelectorAll(`[data-id="${CSS.escape(card.id)}"]`).forEach((n) => {
     n.classList.add("copied");
     setTimeout(() => n.classList.remove("copied"), 1500);
@@ -423,6 +444,7 @@ async function addFromClip(clip, pt) {
   const card = {
     id: crypto.randomUUID(), name: L.autoName(content.kind, new Date()), ...content, cover: null,
     ...L.clampCard({ x: pt.x, y: pt.y, ...size }, board.width, board.height), createdAt: now, copiedAt: null,
+    updatedAt: now, remoteSha: null, dirty: true,
   };
   try { await dbPut(card); } catch (err) { return notify(saveErrMsg(err), true); }
   cards.push(card);
@@ -822,6 +844,16 @@ viewer.addEventListener("contextmenu", (e) => {
 });
 
 /* ---------- 판 크기·확대 ---------- */
+function clampAll(save) { // 줄어든 판 안으로 카드 당기기
+  cards.forEach((c) => {
+    const next = L.clampCard(c, board.width, board.height);
+    if (next.x !== c.x || next.y !== c.y || next.w !== c.w || next.h !== c.h) {
+      Object.assign(c, next);
+      place(c);
+      save(c);
+    }
+  });
+}
 function applyBoard() {
   const z = board.zoom;
   boardEl.style.width = board.width + "px";
@@ -869,16 +901,9 @@ for (const [id, key] of [["board-w", "width"], ["board-h", "height"]]) {
     }
     if (n === board[key]) return;
     board[key] = n;
-    cards.forEach((c) => { // 줄어든 판 안으로 카드 당기기
-      const next = L.clampCard(c, board.width, board.height);
-      if (next.x !== c.x || next.y !== c.y || next.w !== c.w || next.h !== c.h) {
-        Object.assign(c, next);
-        place(c);
-        persist(c);
-      }
-    });
+    clampAll(persist);
     applyBoard();
-    saveBoard();
+    saveBoard(true);
     drawMinimap();
   });
 }
@@ -970,17 +995,20 @@ $("btn-select-all").addEventListener("click", () => {
 });
 $("btn-delete-sel").addEventListener("click", () => deleteWithConfirm(cards.filter((c) => selected.has(c.id))));
 $("btn-clear").addEventListener("click", async () => {
-  const r = await ask("모두 비우기", `카드 ${cards.length}개를 모두 삭제합니다. 되돌릴 수 없습니다. 먼저 내보내기로 백업할 수 있습니다.`, [
+  const r = await ask("모두 비우기", `카드 ${cards.length}개를 모두 삭제합니다. 되돌릴 수 없습니다. 먼저 내보내기로 백업할 수 있습니다.` + (syncOn() ? " 연결된 다른 PC의 카드도 함께 지워집니다." : ""), [
     { label: "먼저 내보내기", run: exportAll },
     CANCEL,
     { label: "삭제", value: "ok", danger: true },
   ]);
   if (r !== "ok") return;
-  try { await run("readwrite", (c) => c.clear()); } catch (err) { return notify(saveErrMsg(err), true); }
+  const next = tombs.filter((t) => !cards.some((c) => c.id === t.id)).concat(tombsFor(cards));
+  try { await run("readwrite", (c, m) => { c.clear(); m.put(next, "tombstones"); }); } catch (err) { return notify(saveErrMsg(err), true); }
+  tombs = next;
   cards = [];
   selected.clear();
   renderAllCards();
   refresh();
+  syncSoon();
 });
 
 /* ---------- 내보내기·가져오기 ---------- */
@@ -998,11 +1026,15 @@ function dataToBlob(s) {
   for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
   return new Blob([arr], { type: m[1] });
 }
+// 내보내기·원격 공통 직렬화: 이미지·표지는 data URL, 동기화 표시(remoteSha·dirty)는 뺀다. updatedAt은 남긴다
+async function serializeCard(c) {
+  return { ...c, image: await blobToData(c.image), cover: await blobToData(c.cover), remoteSha: undefined, dirty: undefined };
+}
 // ponytail: 이미지를 base64로 JSON 하나에 담음, 수백 MB가 되면 느려지므로 그때 zip으로
 async function exportAll() {
   const out = {
-    app: "clipboard-board", version: 1, board: { ...board },
-    cards: await Promise.all(cards.map(async (c) => ({ ...c, image: await blobToData(c.image), cover: await blobToData(c.cover) }))),
+    app: "clipboard-board", version: 1, board: { ...board, remoteSha: undefined, dirty: undefined },
+    cards: await Promise.all(cards.map(serializeCard)),
   };
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([JSON.stringify(out)], { type: "application/json" }));
@@ -1024,6 +1056,7 @@ function normalizeCard(c, seen) {
     html: typeof c.html === "string" && c.html ? sanitizeHtml(c.html) || null : null, // 가져온 파일도 신뢰하지 않는다
     image: dataToBlob(c.image), cover: dataToBlob(c.cover),
     x: Math.max(c.x, 0), y: Math.max(c.y, 0), w: Math.max(c.w, L.MIN_W), h: Math.max(c.h, L.MIN_H), createdAt: c.createdAt, copiedAt: num(c.copiedAt) ? c.copiedAt : null,
+    updatedAt: num(c.updatedAt) ? c.updatedAt : 0, remoteSha: null, dirty: false,
   };
 }
 async function importFile(file) {
@@ -1048,17 +1081,25 @@ async function importFile(file) {
   const nb = { ...board };
   if (mode === "replace" && data.board) {
     for (const k of ["width", "height"]) if (num(data.board[k]) && data.board[k] >= 500 && data.board[k] <= 20000) nb[k] = data.board[k];
+    if (nb.width !== board.width || nb.height !== board.height) { nb.updatedAt = Date.now(); nb.dirty = true; }
   }
   const have = new Set(cards.map((c) => c.id));
   if (mode === "merge") incoming.forEach((c) => { if (have.has(c.id)) c.id = crypto.randomUUID(); });
-  incoming.forEach((c) => Object.assign(c, L.clampCard(c, nb.width, nb.height)));
+  incoming.forEach((c) => Object.assign(c, L.clampCard(c, nb.width, nb.height), { updatedAt: Date.now(), dirty: true }));
+  let nextTombs = tombs;
+  if (mode === "replace") { // 같은 id는 원격 sha를 이어받아 덮어쓰고, 사라지는 카드는 삭제 목록으로
+    incoming.forEach((c) => { const o = byId(c.id); if (o) c.remoteSha = o.remoteSha; });
+    nextTombs = tombs.filter((t) => !incoming.some((c) => c.id === t.id)).concat(tombsFor(cards.filter((o) => !incoming.some((c) => c.id === o.id))));
+  }
   try {
     await run("readwrite", (cs, m) => {
       if (mode === "replace") cs.clear();
       incoming.forEach((c) => cs.put(c));
       m.put(nb, "board");
+      m.put(nextTombs, "tombstones");
     });
   } catch (err) { return notify(saveErrMsg(err), true); }
+  tombs = nextTombs;
   board = nb;
   cards = mode === "replace" ? incoming : cards.concat(incoming);
   selected.clear();
@@ -1066,6 +1107,7 @@ async function importFile(file) {
   renderAllCards();
   refresh();
   notify(`카드 ${incoming.length}개를 가져왔습니다`);
+  syncSoon();
 }
 $("btn-export").addEventListener("click", exportAll);
 $("btn-import").addEventListener("click", () => $("file-import").click());
@@ -1075,15 +1117,332 @@ $("file-import").addEventListener("change", (e) => {
   if (f) importFile(f);
 });
 
+/* ---------- GitHub 동기화 ---------- */
+// 카드는 저장소의 cards/<id>.json, 판 크기는 board.json. 규칙·한계는 DEV_LOG.md 참고
+const API = "https://api.github.com";
+const REPO_RE = /^(?!\.{1,2}\/)(?!.*\/\.{1,2}$)[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/; // "."·".." 세그먼트는 경로를 바꾸므로 거부
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SYNC_TEXT = { off: "동기화 설정", idle: "동기화됨", busy: "동기화 중…", fail: "동기화 실패" };
+const SYNC_MSG = {
+  token: "토큰이 올바르지 않습니다. 다시 만들어 붙여넣으세요",
+  repo: "저장소를 찾을 수 없거나 토큰에 이 저장소 권한이 없습니다",
+  pub: "공개 저장소입니다. 카드가 누구에게나 보이게 되므로 비공개 저장소를 쓰세요",
+  net: "GitHub에 연결하지 못했습니다. 인터넷 연결을 확인하세요",
+  badRepo: "저장소는 계정/이름 형식으로 입력하세요. 예: 내계정/clipboard-board-data",
+  noToken: "접근 토큰을 붙여넣으세요",
+  fail: "동기화하지 못했습니다. 잠시 뒤 다시 시도하세요",
+};
+const sync = { running: false, again: false, state: "off", last: 0, branch: null, timer: 0 };
+const syncToken = () => localStorage.getItem("cb-sync-token") || "";
+const syncRepo = () => localStorage.getItem("cb-sync-repo") || "";
+const syncOn = () => !!syncToken() && REPO_RE.test(syncRepo());
+
+// 토큰은 여기 fetch 헤더에만 쓴다. 실패 때 던지는 오류에도 토큰·응답 본문을 넣지 않는다
+async function gh(method, path, body, token) {
+  const r = await fetch(API + path, {
+    method,
+    headers: {
+      Authorization: "Bearer " + (token || syncToken()),
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
+      ...(body ? { "Content-Type": "application/json" } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!r.ok) { const e = new Error("GitHub " + r.status); e.status = r.status; throw e; }
+  return r.status === 204 ? null : r.json();
+}
+function utf8b64(s) {
+  const u = new TextEncoder().encode(s);
+  let bin = "";
+  for (let i = 0; i < u.length; i += 32768) bin += String.fromCharCode.apply(null, u.subarray(i, i + 32768)); // 큰 이미지에서 스택이 넘치지 않게
+  return btoa(bin);
+}
+async function blobJson(base, sha) {
+  if (!/^[0-9a-f]{40}$/i.test(sha)) return null;
+  const b = await gh("GET", `${base}/git/blobs/${sha}`);
+  try {
+    const bin = atob(String(b.content).replace(/\s/g, ""));
+    return JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, (ch) => ch.charCodeAt(0))));
+  } catch { return null; }
+}
+async function listRemote(base) {
+  let t;
+  try { t = await gh("GET", `${base}/git/trees/${encodeURIComponent(sync.branch)}?recursive=1`); } catch (e) {
+    if (e.status === 409 || e.status === 404) return { cards: [], board: null, empty: true }; // 빈 저장소
+    throw e;
+  }
+  // ponytail: 트리가 잘리면(항목 10만 개 초과) 목록을 믿을 수 없어 회차를 실패시킨다. 그 규모가 되면 폴더별로 나눠 읽을 것
+  if (t.truncated) throw new Error("tree truncated");
+  const out = { cards: [], board: null, empty: false };
+  for (const n of t.tree || []) {
+    const m = n.type === "blob" && /^cards\/(.+)\.json$/.exec(n.path);
+    if (m && UUID_RE.test(m[1])) out.cards.push({ id: m[1], sha: n.sha }); // UUID가 아닌 파일은 무시
+    else if (n.path === "board.json") out.board = { sha: n.sha };
+  }
+  return out;
+}
+const conflict = (e) => e.status === 409 || e.status === 422;
+// 사용자가 만지고 있는 카드: 끄는 중, 이름 고치는 중, 내용 보기 창에서 수정 중
+function busyIds() {
+  const s = new Set();
+  if (g && g.c) s.add(g.c.id);
+  document.querySelectorAll(".name-input").forEach((i) => { const ce = i.closest(".card"); if (ce) s.add(ce.dataset.id); });
+  if (viewer.open && vedit && vcard) s.add(vcard.id);
+  return s;
+}
+const saveTombs = () => run("readwrite", (c, m) => m.put(tombs, "tombstones"));
+
+// 한 회차. 순서: 목록 -> 받기 -> 원격 삭제 반영 -> 올리기 -> 삭제 올리기 -> 판 크기
+// ponytail: 쓰기·삭제는 순차(느리지만 같은 브랜치 409를 피함). 409/422는 건너뛰고 다음 회차가 다시 맞춘다
+async function syncNow(manual) {
+  if (sync.running || !syncOn() || loadError) return;
+  sync.running = true;
+  setSyncState("busy");
+  let received = false;
+  try {
+    const base = `/repos/${syncRepo()}`;
+    if (!sync.branch) sync.branch = (await gh("GET", base)).default_branch;
+    const branch = sync.branch;
+    const tree = await listRemote(base);
+    if (tree.empty) { // 저장소가 비어 보이면 지우지 말고 전부 다시 올린다(브랜치가 사라진 경우 대비)
+      cards.forEach((c) => { c.remoteSha = null; });
+      board.remoteSha = null;
+    }
+    // 받기
+    const got = new Map(), ru = {};
+    let remote = tree.cards;
+    for (const r of L.planSync(remote, syncCards(), tombs).download) {
+      let n = null;
+      try {
+        const j = await blobJson(base, r.sha);
+        n = j && j.id === r.id ? normalizeCard(j, new Set()) : null; // 파일 이름과 id가 다르면 무시
+      } catch { n = null; }
+      if (n) { got.set(r.id, n); ru[r.id] = n.updatedAt; continue; }
+      // 받기 실패(네트워크·깨진 파일): 지워진 것으로 보지 않게, 로컬이 알던 sha 그대로인 것처럼 둔다. 로컬에 없으면 그냥 뺀다
+      const known = byId(r.id);
+      remote = remote.map((x) => (x === r ? (known && known.remoteSha ? { id: r.id, sha: known.remoteSha } : null) : x)).filter(Boolean);
+    }
+    let rb = null;
+    if (tree.board) {
+      const j = await blobJson(base, tree.board.sha);
+      if (j && [j.width, j.height].every((v) => num(v) && v >= 500 && v <= 20000)) rb = j;
+    }
+    // 판 크기: 받은 뒤 카드를 당긴다(카드 받기보다 먼저)
+    if (!tree.board) board.remoteSha = null;
+    else if (tree.board.sha !== board.remoteSha) {
+      const keepLocal = !rb || L.localWins(board, num(rb.updatedAt) ? rb.updatedAt : 0);
+      board.remoteSha = tree.board.sha;
+      if (keepLocal) board.dirty = true;
+      else {
+        Object.assign(board, { width: rb.width, height: rb.height, updatedAt: num(rb.updatedAt) ? rb.updatedAt : 0, dirty: false });
+        applyBoard();
+        clampAll((c) => dbPutRaw(c).catch(() => {}));
+        drawMinimap();
+        received = true;
+      }
+      await putBoardRaw();
+    }
+    // 카드 반영(계획부터 메모리 반영까지 await 없이)
+    const plan = L.planSync(remote, syncCards(), tombs, ru);
+    const busy = busyIds(), puts = [], dels = [], shown = [];
+    for (const r of plan.take) {
+      if (busy.has(r.id)) continue; // 이번 회차는 건너뜀: remoteSha가 그대로라 다음에 다시 받는다
+      const n = Object.assign(got.get(r.id), L.clampCard(got.get(r.id), board.width, board.height), { remoteSha: r.sha, dirty: false });
+      const old = byId(r.id);
+      if (old) Object.assign(old, n); else cards.push(n);
+      puts.push(old || n);
+      shown.push(old || n);
+    }
+    for (const r of plan.keep) { const c = byId(r.id); c.remoteSha = r.sha; c.dirty = true; puts.push(c); }
+    plan.resetSha.forEach((id) => { const c = byId(id); c.remoteSha = null; puts.push(c); });
+    for (const id of plan.deleteLocal) {
+      if (busy.has(id)) continue;
+      cards = cards.filter((c) => c.id !== id);
+      selected.delete(id);
+      dels.push(id);
+    }
+    if (puts.length || dels.length) {
+      await run("readwrite", (cs) => { puts.forEach((c) => cs.put(c)); dels.forEach((id) => cs.delete(id)); });
+      shown.forEach((c) => { renderCard(c); if (viewer.open && vcard === c && !vedit) renderViewer(); });
+      dels.forEach((id) => { els.get(id)?.remove(); els.delete(id); if (viewer.open && vcard && vcard.id === id) viewer.close(); });
+      received = true;
+    }
+    // 올리기
+    for (const id of plan.upload) {
+      const c = byId(id);
+      if (!c) continue;
+      const stamp = c.updatedAt;
+      const content = utf8b64(JSON.stringify(await serializeCard(c)));
+      try {
+        const res = await gh("PUT", `${base}/contents/cards/${id}.json`, { message: "update card", content, ...(c.remoteSha ? { sha: c.remoteSha } : {}), branch });
+        c.remoteSha = res.content.sha;
+        if (c.updatedAt === stamp) c.dirty = false; // 올리는 사이 또 고쳤으면 dirty 유지
+        if (byId(id) === c) await dbPutRaw(c); // 그 사이 지웠으면 되살리지 않는다
+      } catch (e) { if (!conflict(e)) throw e; }
+    }
+    // 삭제 올리기
+    for (const t of plan.deleteRemote) {
+      try { await gh("DELETE", `${base}/contents/cards/${t.id}.json`, { message: "delete card", sha: t.sha, branch }); } catch (e) {
+        if (e.status !== 404) { if (conflict(e)) continue; throw e; }
+      }
+      tombs = tombs.filter((x) => x.id !== t.id);
+    }
+    tombs = tombs.filter((x) => !plan.dropTombs.includes(x.id));
+    await saveTombs();
+    // 판 크기 올리기
+    if (board.dirty || !board.remoteSha) {
+      const stamp = board.updatedAt;
+      const content = utf8b64(JSON.stringify({ width: board.width, height: board.height, updatedAt: board.updatedAt || 0 }));
+      try {
+        const res = await gh("PUT", `${base}/contents/board.json`, { message: "update board", content, ...(board.remoteSha ? { sha: board.remoteSha } : {}), branch });
+        board.remoteSha = res.content.sha;
+        if (board.updatedAt === stamp) board.dirty = false;
+        await putBoardRaw();
+      } catch (e) { if (!conflict(e)) throw e; }
+    }
+    if (received) refresh();
+    sync.last = Date.now();
+    setSyncState("idle");
+    if (manual) announce(SYNC_TEXT.idle);
+  } catch (e) {
+    if (!sync.stop) { setSyncState("fail"); notify(syncErrMsg(e), true); }
+  } finally {
+    sync.running = false;
+    if (sync.again) { sync.again = false; if (!sync.stop) syncSoon(); }
+  }
+}
+// ponytail: UUID가 아닌 id(예전 가져오기 파일)는 경로에 넣지 않으려고 동기화에서 뺀다
+const syncCards = () => cards.filter((c) => UUID_RE.test(c.id));
+function syncErrMsg(e) {
+  if (e && e.status === 401) return SYNC_MSG.token + " (동기화 설정에서 다시 연결)";
+  if (e && (e.status === 403 || e.status === 404)) return SYNC_MSG.repo;
+  return e && e.status ? SYNC_MSG.fail : SYNC_MSG.net;
+}
+function syncSoon() { // 로컬 변경 후 3초 디바운스
+  if (!syncOn()) return;
+  if (sync.running) { sync.again = true; return; }
+  clearTimeout(sync.timer);
+  sync.timer = setTimeout(syncNow, 3000);
+}
+// 눈에는 안 보이게 aria-live 영역에만 알린다(성공은 버튼 글자만)
+function announce(msg) {
+  if (!toast.classList.contains("show")) toast.textContent = msg;
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && syncOn() && Date.now() - sync.last >= 30000) syncNow();
+});
+
+/* ---------- 동기화 설정 창 ---------- */
+const syncDlg = $("sync-dlg");
+function setSyncState(s) {
+  sync.state = s;
+  const b = $("btn-sync");
+  b.dataset.state = s;
+  $("sync-label").textContent = SYNC_TEXT[s];
+  b.querySelector("use").setAttribute("href", s === "fail" ? "#i-alert" : "#i-sync");
+  if (syncDlg.open) renderSyncDlg();
+}
+const fmtTime = (t) => new Date(t).toLocaleString("ko-KR");
+function renderSyncDlg() {
+  const on = syncOn();
+  $("s-form").hidden = on;
+  $("s-conn").hidden = !on;
+  $("s-connect").hidden = on;
+  $("s-sync").hidden = $("s-off").hidden = !on;
+  $("s-sync").disabled = sync.state === "busy";
+  $("s-conn-repo").textContent = syncRepo();
+  $("s-status").textContent = `${SYNC_TEXT[sync.state]}${sync.last ? " · 마지막 동기화 " + fmtTime(sync.last) : ""}`;
+}
+function setFieldErr(id, msg) {
+  const inp = $(id), er = $(id + "-err");
+  er.textContent = msg || "";
+  if (msg) inp.setAttribute("aria-invalid", "true"); else inp.removeAttribute("aria-invalid");
+}
+function openSyncDlg() {
+  setFieldErr("s-repo", "");
+  setFieldErr("s-token", "");
+  $("s-repo").value = syncRepo();
+  renderSyncDlg();
+  syncDlg.showModal();
+  (syncOn() ? $("s-sync") : $("s-repo")).focus();
+}
+async function connect() {
+  const repo = $("s-repo").value.trim(), token = $("s-token").value.trim();
+  setFieldErr("s-repo", "");
+  setFieldErr("s-token", "");
+  if (!REPO_RE.test(repo)) return setFieldErr("s-repo", SYNC_MSG.badRepo);
+  if (!token) return setFieldErr("s-token", SYNC_MSG.noToken);
+  $("s-connect").disabled = true;
+  try {
+    const info = await gh("GET", `/repos/${repo}`, null, token);
+    if (info.private !== true) return setFieldErr("s-repo", SYNC_MSG.pub);
+    localStorage.setItem("cb-sync-token", token);
+    localStorage.setItem("cb-sync-repo", repo);
+    sync.branch = typeof info.default_branch === "string" ? info.default_branch : null;
+    $("s-token").value = "";
+    renderSyncDlg();
+    syncNow(true);
+  } catch (e) {
+    if (e.status === 401) setFieldErr("s-token", SYNC_MSG.token);
+    else if (e.status === 403 || e.status === 404) setFieldErr("s-repo", SYNC_MSG.repo);
+    else setFieldErr("s-token", e.status ? SYNC_MSG.fail : SYNC_MSG.net);
+  } finally { $("s-connect").disabled = false; }
+}
+async function disconnect() {
+  const r = await ask("연결 해제", "이 브라우저의 카드와 GitHub의 카드는 그대로 남습니다. 이 브라우저의 토큰과 저장소 설정만 지웁니다.", [CANCEL, { label: "연결 해제", value: "ok", danger: true }]);
+  if (r !== "ok") return;
+  sync.stop = true; // 돌고 있던 회차는 토큰이 없어 곧 멈춘다. 그 뒤에 초기화해야 낡은 sha가 되살아나지 않는다
+  localStorage.removeItem("cb-sync-token");
+  localStorage.removeItem("cb-sync-repo");
+  clearTimeout(sync.timer);
+  while (sync.running) await new Promise((r) => setTimeout(r, 100));
+  sync.stop = false;
+  sync.branch = null;
+  sync.last = 0;
+  tombs = [];
+  cards.forEach((c) => { c.remoteSha = null; });
+  board.remoteSha = null;
+  try {
+    await run("readwrite", (cs, m) => { cards.forEach((c) => cs.put(c)); m.put(board, "board"); m.put(tombs, "tombstones"); });
+  } catch (err) { notify(saveErrMsg(err), true); }
+  setSyncState("off");
+}
+$("btn-sync").addEventListener("click", openSyncDlg);
+$("s-connect").addEventListener("click", connect);
+$("s-sync").addEventListener("click", () => syncNow(true));
+$("s-off").addEventListener("click", disconnect);
+$("s-close").addEventListener("click", () => syncDlg.close());
+$("s-show").addEventListener("click", () => {
+  const t = $("s-token"), show = t.type === "password";
+  t.type = show ? "text" : "password";
+  $("s-show").textContent = show ? "숨기기" : "보이기";
+});
+$("s-repo").addEventListener("change", () => {
+  const v = $("s-repo").value.trim();
+  setFieldErr("s-repo", v && !REPO_RE.test(v) ? SYNC_MSG.badRepo : "");
+});
+syncDlg.addEventListener("close", () => { // 토큰을 입력칸에 남기지 않는다
+  $("s-token").value = "";
+  $("s-token").type = "password";
+  $("s-show").textContent = "보이기";
+});
+
 /* ---------- 시작 ---------- */
 async function init() {
   loadError = false;
   try {
     db = db || await openDb();
-    const m = await metaGet();
+    const [m, tb] = await metaGet();
     board = { ...DEFAULTS, ...(m || {}) };
     if (!m) board.sidebarOpen = innerWidth >= 1024; // 좁은 화면은 목록을 접고 시작
+    tombs = Array.isArray(tb) ? tb : [];
     cards = await dbAll();
+    cards.forEach((c) => { // 동기화 도입 전 카드 보정
+      if (!num(c.updatedAt)) c.updatedAt = c.createdAt;
+      c.remoteSha = c.remoteSha || null;
+      c.dirty = !!c.dirty;
+    });
   } catch {
     loadError = true;
     cards = [];
@@ -1105,4 +1464,7 @@ $("hints-close").addEventListener("click", () => setHints(false));
 $("btn-help").addEventListener("click", () => setHints($("hints").hidden));
 setHints(localStorage.getItem("cb-hints") !== "0");
 $("retry").addEventListener("click", init);
-init();
+init().then(() => {
+  setSyncState(syncOn() ? "idle" : "off");
+  if (!loadError) syncNow();
+});

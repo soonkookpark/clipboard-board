@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src https://api.github.com; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>클립보드판</title>
 <link rel="stylesheet" href="style.css">
@@ -25,6 +25,8 @@
   <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 4v11M8 11l4 4 4-4M5 19h14"/></symbol>
   <symbol id="i-import" viewBox="0 0 24 24"><path d="M12 15V4M8 8l4-4 4 4M5 19h14"/></symbol>
   <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M9.500 9.500a2.500 2.500 0 1 1 3.500 2.300c-.700.400-1 .900-1 1.700M12 16.500v.100"/></symbol>
+  <symbol id="i-sync" viewBox="0 0 24 24"><path d="M19 8a7 7 0 0 0-12-2L5 8M5 4v4h4M5 16a7 7 0 0 0 12 2l2-2M19 20v-4h-4"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4l9 16H3zM12 10v4M12 17v.1"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M6 12h12M12 6v12"/></symbol>
 </svg>
 
@@ -48,6 +50,7 @@
   <span class="group push">
     <button id="btn-help" class="btn ghost board-only" type="button" aria-pressed="true" aria-controls="hints"><svg aria-hidden="true"><use href="#i-help"/></svg>사용법</button>
     <span class="sep board-only" aria-hidden="true"></span>
+    <button id="btn-sync" class="btn ghost" type="button" data-state="off"><svg aria-hidden="true"><use href="#i-sync"/></svg><span id="sync-label">동기화 설정</span></button>
     <button id="btn-export" class="btn ghost" type="button"><svg aria-hidden="true"><use href="#i-export"/></svg>내보내기</button>
     <button id="btn-import" class="btn ghost" type="button"><svg aria-hidden="true"><use href="#i-import"/></svg>가져오기</button>
   </span>
@@ -117,6 +120,39 @@
   <h2 id="c-title"></h2>
   <p id="c-msg"></p>
   <div id="c-actions" class="actions"></div>
+</dialog>
+
+<dialog id="sync-dlg" aria-labelledby="s-title">
+  <h2 id="s-title">GitHub 동기화</h2>
+  <p class="s-desc">카드를 내 GitHub 비공개 저장소에 저장해 여러 PC에서 같게 씁니다. 카드 내용이 GitHub에 올라갑니다.</p>
+  <div id="s-form">
+    <div class="field">
+      <label for="s-repo">저장소</label>
+      <input id="s-repo" type="text" placeholder="예: 내계정/clipboard-board-data" autocomplete="off" spellcheck="false" aria-describedby="s-repo-help s-repo-err">
+      <small id="s-repo-help">비공개 저장소의 주소에서 계정/이름 부분입니다</small>
+      <small id="s-repo-err" class="err" role="alert"></small>
+    </div>
+    <div class="field">
+      <label for="s-token">접근 토큰</label>
+      <span class="row">
+        <input id="s-token" type="password" autocomplete="off" spellcheck="false" aria-describedby="s-token-help s-token-err">
+        <button id="s-show" class="btn" type="button" aria-controls="s-token">보이기</button>
+      </span>
+      <small id="s-token-help">GitHub에서 이 저장소 하나에만 Contents 읽기·쓰기 권한을 준 세분화된 토큰을 만들어 붙여넣으세요. 토큰은 이 브라우저에만 저장됩니다</small>
+      <small id="s-token-err" class="err" role="alert"></small>
+      <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">토큰 만드는 곳 (GitHub 새 탭)</a>
+    </div>
+  </div>
+  <div id="s-conn" hidden>
+    <p>연결된 저장소: <b id="s-conn-repo"></b></p>
+    <p id="s-status"></p>
+  </div>
+  <div class="actions">
+    <button id="s-off" class="btn outline-danger" type="button" hidden>연결 해제</button>
+    <button id="s-sync" class="btn" type="button" hidden>지금 동기화</button>
+    <button id="s-connect" class="btn primary" type="button">연결</button>
+    <button id="s-close" class="btn" type="button">닫기</button>
+  </div>
 </dialog>
 
 <dialog id="viewer" aria-labelledby="v-title">

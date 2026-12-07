@@ -54,6 +54,45 @@
     return `${KIND_LABEL[kind]} ${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
   }
 
-  globalThis.Lib = { MIN_W, MIN_H, KIND_LABEL, matchCard, sortCards, clampCard, clampCards, matrixToTsv, kindOf, autoName };
+  // 동기화 판단. 로컬 카드가 "바뀐 것"이면(dirty이거나 한 번도 못 맞춘 것) updatedAt이 큰 쪽이 이긴다(같으면 원격).
+  const changed = (c) => !!c.dirty || !c.remoteSha;
+  const localWins = (c, remoteUpdated) => changed(c) && (c.updatedAt || 0) > remoteUpdated;
+
+  // remote: [{id, sha}], locals: [{id, remoteSha, dirty, updatedAt}], tombs: [{id, sha}],
+  // remoteUpdated: 받아 본 원격 카드의 { id: updatedAt }(없으면 아직 못 받아 본 것: download만 쓴다)
+  // -> download(받아야 할 것) / take(원격으로 바꿈) / keep(로컬 유지, sha만 갱신) / deleteLocal / resetSha /
+  //    upload(올릴 로컬 id) / deleteRemote({id, sha}) / dropTombs(원격에 이미 없는 삭제 목록 id)
+  function planSync(remote, locals, tombs, remoteUpdated) {
+    const ru = remoteUpdated || {};
+    const rsha = new Map(remote.map((r) => [r.id, r.sha]));
+    const tomb = new Set(tombs.map((t) => t.id));
+    const lmap = new Map(locals.map((c) => [c.id, c]));
+    const p = { download: [], take: [], keep: [], deleteLocal: [], resetSha: [], upload: [], deleteRemote: [], dropTombs: [] };
+    for (const r of remote) {
+      const c = lmap.get(r.id);
+      if (tomb.has(r.id) || (c && c.remoteSha === r.sha)) continue;
+      p.download.push(r);
+      if (ru[r.id] === undefined) continue;
+      (c && localWins(c, ru[r.id]) ? p.keep : p.take).push(r);
+    }
+    const take = new Set(p.take.map((r) => r.id)), keep = new Set(p.keep.map((r) => r.id));
+    for (const c of locals) {
+      const rs = rsha.get(c.id);
+      if (rs === undefined && c.remoteSha) { // 원격에서 지워진 카드: 깨끗하면 로컬도 지우고, 고친 게 있으면 다시 올린다
+        if (!c.dirty) { p.deleteLocal.push(c.id); continue; }
+        p.resetSha.push(c.id);
+      }
+      if (changed(c) || p.resetSha.includes(c.id)) {
+        if (!take.has(c.id) && (rs === undefined || rs === c.remoteSha || keep.has(c.id))) p.upload.push(c.id);
+      }
+    }
+    for (const t of tombs) {
+      const s = rsha.get(t.id);
+      if (s) p.deleteRemote.push({ id: t.id, sha: s }); else p.dropTombs.push(t.id);
+    }
+    return p;
+  }
+
+  globalThis.Lib = { MIN_W, MIN_H, KIND_LABEL, matchCard, sortCards, clampCard, clampCards, matrixToTsv, kindOf, autoName, localWins, planSync };
   if (typeof module !== "undefined") module.exports = globalThis.Lib;
 })();

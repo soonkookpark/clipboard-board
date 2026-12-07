@@ -71,7 +71,7 @@ kbd {
 .btn.danger:hover { background: var(--danger); filter: brightness(0.92); }
 .btn:disabled { opacity: 0.45; cursor: default; }
 .btn.small { min-height: 28px; padding: 0 var(--sp-2); font-size: 13px; }
-input[type="text"], input[type="search"], select, textarea {
+input[type="text"], input[type="search"], input[type="password"], select, textarea {
   min-height: 34px; padding: 0 var(--sp-3); border: 1px solid var(--border); border-radius: var(--radius);
   background: var(--surface); color: var(--text); font: inherit;
   transition: border-color var(--dur), box-shadow var(--dur);
@@ -295,3 +295,18 @@ body { word-break: keep-all; overflow-wrap: anywhere; }
 #btn-clear:hover { background: var(--danger-soft); filter: none; }
 /* 판 보기에서 처음 비어 있을 때는 판 가운데 안내 하나만 보인다 */
 body[data-view="board"] #list-empty[data-state="empty"] { display: none; }
+
+/* GitHub 동기화 */
+#btn-sync[data-state="fail"] { color: var(--danger); font-weight: 600; }
+#btn-sync[data-state="fail"]:hover { background: var(--danger-soft); }
+.btn.outline-danger { background: var(--surface); color: var(--danger); border-color: var(--danger); }
+.btn.outline-danger:hover { background: var(--danger-soft); border-color: var(--danger); }
+#sync-dlg { width: min(480px, 92vw); }
+#sync-dlg h2 { margin-bottom: var(--sp-2); }
+#sync-dlg p { margin: 0 0 var(--sp-3); color: var(--text-sub); }
+#sync-dlg .row { display: flex; gap: var(--sp-2); }
+#sync-dlg .row input { flex: 1; min-width: 0; }
+#sync-dlg a { color: var(--accent-hover); font-size: 13px; }
+#sync-dlg .actions { margin-top: var(--sp-4); }
+.err { color: var(--danger); font-weight: 600; }
+.err:empty { display: none; }
