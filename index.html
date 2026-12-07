@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>클립보드판</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-view="board" data-sidebar="open">
+
+<!-- 아이콘 한 벌 (선 굵기 1.5) -->
+<svg class="sprite" aria-hidden="true">
+  <symbol id="i-text" viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h9"/></symbol>
+  <symbol id="i-rich" viewBox="0 0 24 24"><path d="M6 5h12M12 5v14M9 19h6"/></symbol>
+  <symbol id="i-table" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 10h16M4 14.500h16M10 5v14"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/><circle cx="9" cy="10" r="1.500"/><path d="M4 17l5-5 4 4 3-3 4 4"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.200"/><circle cx="12" cy="12" r="1.200"/><circle cx="18" cy="12" r="1.200"/></symbol>
+  <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M5 19l1-4 9-9 3 3-9 9-4 1zM14 7l3 3"/></symbol>
+  <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M9 5v14"/></symbol>
+  <symbol id="i-paste" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="16" rx="2"/><path d="M9 3.500h6V7H9z"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M6 12h12"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.500-4.500"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M7 7l10 10M17 7L7 17"/></symbol>
+  <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 4v11M8 11l4 4 4-4M5 19h14"/></symbol>
+  <symbol id="i-import" viewBox="0 0 24 24"><path d="M12 15V4M8 8l4-4 4 4M5 19h14"/></symbol>
+  <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M9.500 9.500a2.500 2.500 0 1 1 3.500 2.300c-.700.400-1 .900-1 1.700M12 16.500v.100"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M6 12h12M12 6v12"/></symbol>
+</svg>
+
+<header id="toolbar">
+  <button id="btn-sidebar" class="icon-btn" type="button" aria-label="목록 접기·펼치기" aria-expanded="true" aria-controls="sidebar"><svg aria-hidden="true"><use href="#i-sidebar"/></svg></button>
+  <span class="brand">
+    <span class="logo" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+    <h1>클립보드판</h1>
+  </span>
+  <button id="btn-paste" class="btn primary" type="button"><svg aria-hidden="true"><use href="#i-paste"/></svg>붙여넣기 <kbd aria-hidden="true">Ctrl+V</kbd></button>
+  <div class="seg" role="group" aria-label="보기 전환">
+    <button id="view-board" class="btn" type="button" aria-pressed="true">판</button>
+    <button id="view-list" class="btn" type="button" aria-pressed="false">목록</button>
+  </div>
+  <button id="btn-select" class="btn" type="button" aria-pressed="false">선택</button>
+  <span id="select-tools" class="group" hidden>
+    <button id="btn-select-all" class="btn" type="button">전체 0개 선택</button>
+    <button id="btn-delete-sel" class="btn danger" type="button">선택 삭제</button>
+    <button id="btn-clear" class="btn danger" type="button">모두 비우기</button>
+  </span>
+  <span class="group push">
+    <button id="btn-help" class="btn ghost board-only" type="button" aria-pressed="true" aria-controls="hints"><svg aria-hidden="true"><use href="#i-help"/></svg>사용법</button>
+    <span class="sep board-only" aria-hidden="true"></span>
+    <button id="btn-export" class="btn ghost" type="button"><svg aria-hidden="true"><use href="#i-export"/></svg>내보내기</button>
+    <button id="btn-import" class="btn ghost" type="button"><svg aria-hidden="true"><use href="#i-import"/></svg>가져오기</button>
+  </span>
+</header>
+
+<div id="layout">
+  <aside id="sidebar" aria-label="카드 목록">
+    <div class="filters">
+    <div class="field">
+      <label for="search">검색</label>
+      <span class="search-wrap"><svg aria-hidden="true"><use href="#i-search"/></svg><input id="search" type="search" placeholder="예: 견적" autocomplete="off" aria-describedby="search-help"></span>
+      <small id="search-help">이름과 내용에서 찾습니다. 2자 이상 입력하세요</small>
+    </div>
+    <div class="field">
+      <label for="sort">정렬</label>
+      <select id="sort">
+        <option value="created">최신 등록순</option>
+        <option value="copied">최신 복사순</option>
+        <option value="name">가나다순</option>
+      </select>
+    </div>
+    </div>
+    <p id="list-empty" class="empty" hidden></p>
+    <ul id="list"></ul>
+  </aside>
+
+  <main id="stage">
+    <div id="viewport">
+      <div id="sizer"><div id="board"></div></div>
+    </div>
+    <div id="board-empty" class="empty-overlay" hidden>
+      <div class="empty-art" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      <p></p>
+      <button id="retry" class="btn" type="button" hidden>다시 시도</button>
+    </div>
+    <div id="hints" class="float" role="note" aria-label="사용법">
+      <span><b>클릭</b> 복사</span>
+      <span><b>끌기</b> 이동</span>
+      <span><b>가장자리 끌기</b> 크기 조절</span>
+      <span><b>제목 더블클릭</b> 이름 수정</span>
+      <span><b>우클릭</b> 메뉴</span>
+      <button id="hints-close" class="icon-btn" type="button" aria-label="사용법 닫기"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <div id="board-tools" class="float">
+      <span class="field-inline">
+        <label for="board-w">판 크기</label>
+        <input id="board-w" type="text" inputmode="numeric" aria-label="판 가로(px)" aria-describedby="size-error">
+        <span aria-hidden="true">×</span>
+        <input id="board-h" type="text" inputmode="numeric" aria-label="판 세로(px)" aria-describedby="size-error">
+        <small id="size-error" role="alert"></small>
+      </span>
+      <span class="sep" aria-hidden="true"></span>
+      <span class="group" role="group" aria-label="확대·축소">
+        <button id="zoom-out" class="icon-btn" type="button" aria-label="축소"><svg aria-hidden="true"><use href="#i-minus"/></svg></button>
+        <button id="zoom-label" class="btn" type="button" aria-label="확대 100%로 되돌리기">100%</button>
+        <button id="zoom-in" class="icon-btn" type="button" aria-label="확대"><svg aria-hidden="true"><use href="#i-plus"/></svg></button>
+      </span>
+    </div>
+    <div id="minimap" aria-hidden="true"><div id="mm-view"></div></div>
+  </main>
+</div>
+
+<div id="menu" role="menu" aria-label="카드 메뉴" hidden></div>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<dialog id="confirm" aria-labelledby="c-title">
+  <h2 id="c-title"></h2>
+  <p id="c-msg"></p>
+  <div id="c-actions" class="actions"></div>
+</dialog>
+
+<dialog id="viewer" aria-labelledby="v-title">
+  <div class="v-head">
+    <h2 id="v-title"></h2>
+    <div class="actions">
+      <button id="v-copy" class="btn primary" type="button">복사</button>
+      <button id="v-edit" class="btn" type="button">수정</button>
+      <button id="v-save" class="btn" type="button" hidden>저장</button>
+      <button id="v-cancel" class="btn" type="button" hidden>수정 취소</button>
+      <button id="v-replace" class="btn" type="button">지금 클립보드 내용으로 교체</button>
+      <button id="v-close" class="btn ghost" type="button">닫기</button>
+    </div>
+  </div>
+  <div id="v-body"></div>
+</dialog>
+
+<input id="file-import" type="file" accept=".json,application/json" hidden>
+<input id="file-cover" type="file" accept="image/*" hidden>
+
+<script src="lib.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
