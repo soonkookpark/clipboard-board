@@ -30,6 +30,7 @@
   <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4l9 16H3zM12 10v4M12 17v.1"/></symbol>
   <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M7 10l5 5 5-5"/></symbol>
   <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 4v2M12 18v2M4 12h2M18 12h2M6.300 6.300l1.400 1.400M16.300 16.300l1.400 1.400M6.300 17.700l1.400-1.400M16.300 7.700l1.400-1.400"/></symbol>
+  <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="7.500"/><path d="M12 2.500v3M12 18.500v3M2.500 12h3M18.500 12h3"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M6 12h12M12 6v12"/></symbol>
 </svg>
 
@@ -47,6 +48,7 @@
   <button id="btn-select" class="btn" type="button" aria-pressed="false">선택</button>
   <span id="select-tools" class="group" hidden>
     <button id="btn-select-all" class="btn" type="button">전체 0개 선택</button>
+    <button id="btn-group-sel" class="btn" type="button" disabled>그룹 지정</button>
     <button id="btn-delete-sel" class="btn danger" type="button">선택 삭제</button>
     <button id="btn-clear" class="btn danger" type="button">모두 비우기</button>
   </span>
@@ -76,6 +78,10 @@
         <option value="name">가나다순</option>
       </select>
     </div>
+    </div>
+    <div id="focus-chip" class="focus-chip" hidden>
+      <span id="focus-label"></span>
+      <button id="focus-off" class="icon-btn" type="button" aria-label="그룹만 보기 끄기"><svg aria-hidden="true"><use href="#i-close"/></svg></button>
     </div>
     <p id="list-empty" class="empty" hidden></p>
     <ul id="list"></ul>
@@ -169,6 +175,22 @@
   <label class="switch"><input id="d-collapsed" type="checkbox" role="switch">새 카드를 접힌 상태로 만들기</label>
   <div class="actions">
     <button id="d-close" class="btn" type="button">닫기</button>
+  </div>
+</dialog>
+
+<dialog id="group-dlg" aria-labelledby="g-title">
+  <h2 id="g-title">그룹 지정</h2>
+  <p id="g-desc" class="s-desc"></p>
+  <div class="field">
+    <label for="g-name">그룹 이름</label>
+    <input id="g-name" type="text" maxlength="30" list="g-list" autocomplete="off" placeholder="예: 견적" aria-describedby="g-help">
+    <datalist id="g-list"></datalist>
+    <small id="g-help">최대 30자. 비워서 확인하면 그룹에서 빠집니다</small>
+  </div>
+  <div class="actions">
+    <button id="g-remove" class="btn outline-danger" type="button" hidden>그룹에서 빼기</button>
+    <button id="g-cancel" class="btn" type="button">취소</button>
+    <button id="g-ok" class="btn primary" type="button">확인</button>
   </div>
 </dialog>
 

@@ -22,6 +22,16 @@ assert.deepStrictEqual(L.sortCards(src, "copied").map((x) => x.name), ["다", "�
 assert.deepStrictEqual(L.sortCards(src, "name").map((x) => x.name), ["가", "나", "다"]);
 assert.deepStrictEqual(src.map((x) => x.name), ["다", "가", "나"]);
 
+// 그룹: 이름 정리, 가나다순 묶기(그룹 없음은 맨 뒤), 카드 순서 유지
+assert.strictEqual(L.cleanGroup("  견적  "), "견적");
+assert.strictEqual(L.cleanGroup("   "), null);
+assert.strictEqual(L.cleanGroup(5), null);
+assert.strictEqual(L.cleanGroup("가".repeat(40)).length, 30);
+const gs = L.groupCards([{ n: 1, group: "나" }, { n: 2, group: null }, { n: 3, group: "가" }, { n: 4, group: "나" }, { n: 5 }]);
+assert.deepStrictEqual(gs.map((x) => x.name), ["가", "나", null]);
+assert.deepStrictEqual(gs[1].cards.map((x) => x.n), [1, 4]);
+assert.deepStrictEqual(gs[2].cards.map((x) => x.n), [2, 5]);
+
 // 판 축소 시 카드 당기기
 assert.deepStrictEqual(L.clampCard({ x: 900, y: 700, w: 200, h: 100 }, 1000, 800), { x: 800, y: 700, w: 200, h: 100 });
 assert.deepStrictEqual(L.clampCard({ x: -5, y: 10, w: 200, h: 100 }, 1000, 800), { x: 0, y: 10, w: 200, h: 100 });

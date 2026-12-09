@@ -2,7 +2,7 @@
 // 화면·이벤트·IndexedDB. 순수 계산은 lib.js(Lib)에 있다.
 const L = globalThis.Lib;
 
-const HEAD = 32, MAX_W = 480, MAX_H = 360;
+const HEAD = 32, COLLAPSED_H = 34, MAX_W = 480, MAX_H = 360;
 const MM_W = 180, MM_H = 140;
 const NS = "http://www.w3.org/2000/svg";
 const DEFAULTS = { width: 4000, height: 3000, zoom: 1, sort: "created", view: "board", sidebarOpen: true, defColor: null, defCollapsed: false };
@@ -39,6 +39,11 @@ const menu = $("menu"), toast = $("toast"), confirmDlg = $("confirm"), viewer = 
 let db = null, cards = [], board = { ...DEFAULTS }, loadError = false;
 let tombs = []; // 지운 카드 중 원격에 있던 것: { id, sha }[] (meta "tombstones")
 let query = "", selectMode = false;
+let focusGroup = null; // "이 그룹만 보기" 중인 그룹 이름(저장 안 함)
+const closedGroups = new Set((() => { // 접힌 그룹 이름들. 그룹 없음 묶음은 ""
+  try { const a = JSON.parse(localStorage.getItem("cb-groups-closed")); return Array.isArray(a) ? a.filter((v) => typeof v === "string") : []; } catch { return []; }
+})());
+const saveClosed = () => { try { localStorage.setItem("cb-groups-closed", JSON.stringify([...closedGroups])); } catch {} };
 const selected = new Set();
 const els = new Map(); // id -> 카드 요소
 let lastPoint = null;  // 마지막 마우스 위치(판 좌표)
@@ -353,10 +358,11 @@ function renderAllCards() {
 }
 
 /* ---------- 목록·빈 화면·선택 ---------- */
+const listed = (c) => L.matchCard(c, query) && (focusGroup === null || c.group === focusGroup); // 목록에 나오는 카드
 function emptyInfo() {
   if (loadError) return { msg: MSG.loadFail, retry: true };
   if (!cards.length) return { msg: MSG.empty };
-  if (!cards.some((c) => L.matchCard(c, query))) return { msg: MSG.noResult };
+  if (!cards.some(listed)) return { msg: MSG.noResult };
   return null;
 }
 function buildItem(c) {
@@ -370,12 +376,10 @@ function buildItem(c) {
   main.type = "button";
   main.dataset.kind = c.kind;
   tint(main, c.color);
-  main.append(icon(c.kind), el("span", "chip", L.KIND_LABEL[c.kind]), el("span", "item-name", c.name),
-    el("span", "item-snip", c.text.trim() ? c.text.trim().slice(0, 80) : "(이미지)"));
+  main.append(icon(c.kind), el("span", "chip", L.KIND_LABEL[c.kind]), el("span", "item-name", c.name));
   main.addEventListener("click", () => activate(c));
-  const view = el("button", "btn small", "카드 보기");
-  view.type = "button";
-  view.setAttribute("aria-label", `카드 보기: ${c.name}`);
+  const view = iconBtn("target", `${c.name} 카드 보기`);
+  view.title = `${c.name} 카드 보기`;
   view.addEventListener("click", () => showCard(c));
   const more = iconBtn("more", `${c.name} 더보기`);
   more.addEventListener("click", () => {
@@ -386,17 +390,54 @@ function buildItem(c) {
   li.append(cb, main, view, more);
   return li;
 }
+// 그룹 머리줄(줄 전체가 접기 버튼 + 그룹 메뉴 버튼) + 그 아래 항목. name null = 그룹 없음
+function buildGroup(name, items) {
+  const key = name ?? "", searching = query.trim().length >= 2; // 검색 중에는 접혀 있어도 펼쳐서 보여 준다
+  const li = el("li", "list-group"), head = el("div", "group-head");
+  const tog = el("button", "group-toggle");
+  tog.type = "button";
+  tog.append(icon("chevron"), el("span", "group-name", name ?? "그룹 없음"), el("span", "group-count", `${items.length}개`));
+  const ul = el("ul", "group-items");
+  ul.append(...items.map(buildItem));
+  const sync = () => {
+    const open = searching || !closedGroups.has(key);
+    tog.setAttribute("aria-expanded", String(open));
+    ul.hidden = !open;
+  };
+  tog.addEventListener("click", () => {
+    if (closedGroups.has(key)) closedGroups.delete(key); else closedGroups.add(key);
+    saveClosed();
+    sync();
+  });
+  sync();
+  head.append(tog);
+  if (name !== null) {
+    const more = iconBtn("more", `${name} 그룹 더보기`);
+    more.addEventListener("click", () => {
+      const r = more.getBoundingClientRect();
+      openMenu(groupMenu(name), r.left, r.bottom, more);
+    });
+    head.append(more);
+  }
+  li.append(head, ul);
+  return li;
+}
 function refresh() {
-  $("list").replaceChildren(...L.sortCards(cards.filter((c) => L.matchCard(c, query)), board.sort).map(buildItem));
+  if (focusGroup !== null && !cards.some((c) => c.group === focusGroup)) focusGroup = null; // 그룹이 비면 자동 해제
+  const shown = L.sortCards(cards.filter(listed), board.sort);
+  $("list").replaceChildren(...(cards.some((c) => c.group) ? L.groupCards(shown).map((x) => buildGroup(x.name, x.cards)) : shown.map(buildItem)));
+  $("focus-chip").hidden = focusGroup === null;
+  if (focusGroup !== null) $("focus-label").textContent = `"${focusGroup}"만 보는 중`;
   const info = emptyInfo();
   for (const [box, p] of [[$("list-empty"), $("list-empty")], [$("board-empty"), $("board-empty").querySelector("p")]]) {
     box.hidden = !info;
     if (info) { p.textContent = info.msg; box.dataset.state = info.msg === MSG.empty ? "empty" : "other"; }
   }
   $("retry").hidden = !(info && info.retry);
-  els.forEach((e, id) => e.classList.toggle("dim", !L.matchCard(byId(id), query)));
+  els.forEach((e, id) => e.classList.toggle("dim", !listed(byId(id)))); // 검색·그룹만 보기 중 하나라도 해당하면 흐림
   updateSelectUI();
   drawMinimap();
+  drawFrames();
 }
 function updateSelectUI() {
   document.body.classList.toggle("selecting", selectMode);
@@ -407,13 +448,15 @@ function updateSelectUI() {
     n.classList.toggle("selected", on);
     n.querySelector(".sel").checked = on;
   });
-  const shown = cards.filter((c) => L.matchCard(c, query));
+  const shown = cards.filter(listed);
   const all = shown.length > 0 && shown.every((c) => selected.has(c.id));
   const searching = query.trim().length >= 2;
   $("btn-select-all").textContent = all ? "선택 해제" : `${searching ? "검색된" : "전체"} ${shown.length}개 선택`;
   $("btn-select-all").disabled = !shown.length;
   $("btn-delete-sel").textContent = `선택 삭제 (${selected.size})`;
   $("btn-delete-sel").disabled = !selected.size;
+  $("btn-group-sel").textContent = `그룹 지정 (${selected.size})`;
+  $("btn-group-sel").disabled = !selected.size;
   $("btn-clear").disabled = !cards.length;
 }
 function toggleSelect(id) {
@@ -478,7 +521,7 @@ async function addFromClip(clip, pt) {
   const now = Date.now();
   const card = {
     id: crypto.randomUUID(), name: L.autoName(content.kind, new Date()), ...content, cover: null,
-    color: board.defColor ?? null, collapsed: !!board.defCollapsed,
+    color: board.defColor ?? null, collapsed: !!board.defCollapsed, group: null,
     ...L.clampCard({ x: pt.x, y: pt.y, ...size }, board.width, board.height), createdAt: now, copiedAt: null,
     updatedAt: now, remoteSha: null, dirty: true,
   };
@@ -602,14 +645,18 @@ viewport.addEventListener("pointermove", (e) => {
   }
   place(c);
   drawMinimap();
+  if (c.group) { // 끌기 중엔 프레임당 한 번만
+    if (!frameRaf) frameRaf = requestAnimationFrame(() => { frameRaf = 0; drawFrames(); });
+  }
 });
+let frameRaf = 0;
 function endPointer(e) {
   if (!g) return;
   const gg = g;
   g = null;
   if (gg.mode === "pan") return viewport.classList.remove("panning");
   gg.ce.classList.remove("dragging");
-  if (gg.moved) persist(gg.c);
+  if (gg.moved) { if (gg.c.group) drawFrames(); persist(gg.c); }
   else if (gg.mode === "move" && gg.click && e.type === "pointerup") activate(gg.c);
 }
 viewport.addEventListener("pointerup", endPointer);
@@ -658,6 +705,7 @@ boardEl.addEventListener("keydown", (e) => {
     }
     place(c);
     drawMinimap();
+    drawFrames();
     ce.scrollIntoView({ block: "nearest", inline: "nearest" });
     persist(c);
   }
@@ -703,6 +751,7 @@ function toggleCollapse(c) {
   c.collapsed = !c.collapsed;
   renderCard(c);
   drawMinimap();
+  drawFrames();
   commit(c, before);
 }
 function setColor(c, k) {
@@ -720,6 +769,7 @@ function menuFor(c) {
     { label: "복사", run: () => copyCard(c) },
     { label: c.collapsed ? "펴기" : "접기", run: () => toggleCollapse(c) },
     { label: "이름 변경", run: () => { showCard(c); startRename(c); } },
+    { label: "그룹 지정…", run: () => assignGroup([c]) },
     { label: "표지 변경", run: () => { coverTarget = c; $("file-cover").click(); } },
   ];
   if (c.cover) items.push({ label: "표지 제거", run: () => { const before = { cover: c.cover }; c.cover = null; renderCard(c); refresh(); commit(c, before); } });
@@ -767,6 +817,114 @@ menu.addEventListener("keydown", (e) => {
 });
 document.addEventListener("pointerdown", (e) => { if (!menu.hidden && !menu.contains(e.target)) closeMenu(false); }, true);
 window.addEventListener("resize", () => closeMenu(false));
+
+/* ---------- 그룹 ---------- */
+// 그룹은 따로 저장하지 않고 카드들의 group 값에서 만든다
+const grpDlg = $("group-dlg");
+// -> 입력한 이름(비면 ""), 취소는 null
+function askGroup(title, desc, value, canRemove) {
+  return new Promise((res) => {
+    $("g-title").textContent = title;
+    $("g-desc").textContent = desc;
+    $("g-name").value = value;
+    $("g-remove").hidden = !canRemove;
+    $("g-list").replaceChildren(...L.groupCards(cards).filter((x) => x.name !== null).map((x) => { const o = el("option"); o.value = x.name; return o; }));
+    grpDlg.returnValue = "cancel";
+    grpDlg.addEventListener("close", () => res(grpDlg.returnValue === "ok" ? $("g-name").value : grpDlg.returnValue === "remove" ? "" : null), { once: true });
+    grpDlg.showModal();
+    $("g-name").select();
+  });
+}
+$("g-ok").addEventListener("click", () => grpDlg.close("ok"));
+$("g-remove").addEventListener("click", () => grpDlg.close("remove"));
+$("g-cancel").addEventListener("click", () => grpDlg.close("cancel"));
+$("g-name").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); grpDlg.close("ok"); }
+});
+// 카드마다 commit. 이미 그 그룹이면 건너뜀
+function setGroup(list, name) {
+  list = list.filter((c) => byId(c.id) === c); // 창이 열린 사이 동기화로 지워진 카드는 되살리지 않음
+  const g = L.cleanGroup(name), todo = list.filter((c) => (c.group || null) !== g);
+  const befores = todo.map((c) => ({ group: c.group || null }));
+  todo.forEach((c) => { c.group = g; });
+  refresh();
+  todo.forEach((c, i) => commit(c, befores[i]));
+}
+async function assignGroup(list) {
+  const names = new Set(list.map((c) => c.group || null));
+  const v = await askGroup("그룹 지정", list.length === 1 ? `"${list[0].name}" 카드` : `카드 ${list.length}개`, names.size === 1 ? [...names][0] || "" : "", list.some((c) => c.group));
+  if (v !== null) setGroup(list, v);
+}
+async function renameGroup(name) {
+  const list = cards.filter((c) => c.group === name);
+  const g = L.cleanGroup(await askGroup("그룹 이름 변경", `"${name}" 그룹 (카드 ${list.length}개). 다른 그룹과 같은 이름으로 바꾸면 합쳐집니다.`, name, false));
+  if (!g || g === name) return;
+  if (focusGroup === name) focusGroup = g;
+  closedGroups.delete(name);
+  saveClosed();
+  setGroup(list, g);
+}
+async function ungroup(name) {
+  const list = cards.filter((c) => c.group === name);
+  const r = await ask("그룹 풀기", `"${name}" 그룹을 풉니다. 카드 ${list.length}개는 지워지지 않고 그룹 없음으로 옮겨집니다.`, [CANCEL, { label: "그룹 풀기", value: "ok" }]);
+  if (r !== "ok") return;
+  closedGroups.delete(name);
+  saveClosed();
+  setGroup(list, null);
+}
+function groupMenu(name) {
+  const list = cards.filter((c) => c.group === name), colors = new Set(list.map((c) => c.color ?? null));
+  return [
+    { label: focusGroup === name ? "이 그룹만 보기 끄기" : "이 그룹만 보기", run: () => setFocus(name) },
+    { label: "모두 접기", run: () => list.filter((c) => !c.collapsed).forEach((c) => toggleCollapse(c)) },
+    { label: "모두 펴기", run: () => list.filter((c) => c.collapsed).forEach((c) => toggleCollapse(c)) },
+    { swatch: true, cur: colors.size === 1 ? [...colors][0] : undefined, run: (k) => list.forEach((c) => setColor(c, k)) },
+    { label: "그룹 이름 변경…", run: () => renameGroup(name) },
+    { label: "그룹 풀기", danger: true, run: () => ungroup(name) },
+  ];
+}
+function setFocus(name) {
+  focusGroup = focusGroup === name ? null : name;
+  for (const id of [...selected]) if (!listed(byId(id))) selected.delete(id);
+  refresh();
+  updateSelectUI();
+  if (focusGroup === null || board.view !== "board") return;
+  const b = groupBox(cards.filter((c) => c.group === name)), z = board.zoom;
+  viewport.scrollLeft = b.w * z > viewport.clientWidth ? b.x * z : (b.x + b.w / 2) * z - viewport.clientWidth / 2;
+  viewport.scrollTop = b.h * z > viewport.clientHeight ? b.y * z : (b.y + b.h / 2) * z - viewport.clientHeight / 2;
+}
+$("focus-off").addEventListener("click", () => { focusGroup = null; refresh(); });
+
+/* ---------- 판 위의 그룹 틀 ---------- */
+// 카드들의 경계 상자(여백 12px, 판 안으로 clamp). 접힌 카드는 머리줄 높이
+function groupBox(list) {
+  const P = 12;
+  const x0 = Math.max(0, Math.min(...list.map((c) => c.x)) - P), y0 = Math.max(0, Math.min(...list.map((c) => c.y)) - P);
+  const x1 = Math.min(board.width, Math.max(...list.map((c) => c.x + c.w)) + P);
+  const y1 = Math.min(board.height, Math.max(...list.map((c) => c.y + (c.collapsed ? COLLAPSED_H : c.h))) + P);
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+// 카드 위치에서 매번 다시 계산해 그린다(사용자가 끄는 대상이 아님). 틀은 카드 뒤, 이름표만 눌린다
+function drawFrames() {
+  boardEl.querySelectorAll(".group-frame,.group-label").forEach((n) => n.remove());
+  for (const { name, cards: list } of L.groupCards(cards)) {
+    if (name === null) continue;
+    const b = groupBox(list), f = el("div", "group-frame");
+    f.style.cssText = `left:${b.x}px;top:${b.y}px;width:${b.w}px;height:${b.h}px`;
+    const lb = el("button", "group-label", name); // 이름표는 카드 위 레이어. 위 공간이 없으면 틀 안쪽에
+    lb.style.left = `${b.y < 26 ? b.x + 6 : b.x - 1}px`;
+    lb.style.top = `${b.y < 26 ? b.y + 4 : b.y - 26}px`;
+    lb.type = "button";
+    lb.title = `${name} 그룹 메뉴`;
+    lb.setAttribute("aria-label", `${name} 그룹 메뉴`);
+    lb.addEventListener("click", () => {
+      const r = lb.getBoundingClientRect();
+      openMenu(groupMenu(name), r.left, r.bottom, lb);
+    });
+    boardEl.prepend(f);
+    boardEl.append(lb);
+  }
+}
 
 /* ---------- 표지 ---------- */
 let coverTarget = null;
@@ -962,6 +1120,7 @@ for (const [id, key] of [["board-w", "width"], ["board-h", "height"]]) {
     applyBoard();
     saveBoard(true);
     drawMinimap();
+    drawFrames();
   });
 }
 
@@ -978,7 +1137,7 @@ function drawMinimap() {
     const d = el("div", "mm-card");
     d.dataset.kind = c.kind;
     tint(d, c.color);
-    d.style.cssText += `;left:${c.x * mmScale}px;top:${c.y * mmScale}px;width:${c.w * mmScale}px;height:${(c.collapsed ? 34 : c.h) * mmScale}px`;
+    d.style.cssText += `;left:${c.x * mmScale}px;top:${c.y * mmScale}px;width:${c.w * mmScale}px;height:${(c.collapsed ? COLLAPSED_H : c.h) * mmScale}px`;
     return d;
   }));
   drawMmView();
@@ -1046,12 +1205,13 @@ $("btn-select").addEventListener("click", () => {
   updateSelectUI();
 });
 $("btn-select-all").addEventListener("click", () => {
-  const shown = cards.filter((c) => L.matchCard(c, query));
+  const shown = cards.filter(listed);
   const all = shown.every((c) => selected.has(c.id));
   shown.forEach((c) => (all ? selected.delete(c.id) : selected.add(c.id)));
   updateSelectUI();
 });
 $("btn-delete-sel").addEventListener("click", () => deleteWithConfirm(cards.filter((c) => selected.has(c.id))));
+$("btn-group-sel").addEventListener("click", () => assignGroup(cards.filter((c) => selected.has(c.id))));
 $("btn-clear").addEventListener("click", async () => {
   const r = await ask("모두 비우기", `카드 ${cards.length}개를 모두 삭제합니다. 되돌릴 수 없습니다. 먼저 내보내기로 백업할 수 있습니다.` + (syncOn() ? " 연결된 다른 PC의 카드도 함께 지워집니다." : ""), [
     { label: "먼저 내보내기", run: exportAll },
@@ -1115,7 +1275,7 @@ function normalizeCard(c, seen) {
     image: dataToBlob(c.image), cover: dataToBlob(c.cover),
     x: Math.max(c.x, 0), y: Math.max(c.y, 0), w: Math.max(c.w, L.MIN_W), h: Math.max(c.h, L.MIN_H), createdAt: c.createdAt, copiedAt: num(c.copiedAt) ? c.copiedAt : null,
     updatedAt: num(c.updatedAt) ? c.updatedAt : 0, remoteSha: null, dirty: false,
-    color: L.validColor(c.color) ? c.color : null, collapsed: c.collapsed === true,
+    color: L.validColor(c.color) ? c.color : null, collapsed: c.collapsed === true, group: L.cleanGroup(c.group),
   };
 }
 async function importFile(file) {
@@ -1519,6 +1679,7 @@ async function init() {
       if (!num(c.updatedAt)) c.updatedAt = c.createdAt;
       c.remoteSha = c.remoteSha || null;
       c.dirty = !!c.dirty;
+      c.group = L.cleanGroup(c.group);
     });
   } catch {
     loadError = true;

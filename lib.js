@@ -41,6 +41,21 @@
     return cards.map((c) => Object.assign({}, c, clampCard(c, W, H)));
   }
 
+  // 그룹 이름 정리: 문자열이 아니거나 비면 null, 앞뒤 공백 제거, 30자까지
+  const cleanGroup = (v) => (typeof v === "string" ? v.trim().slice(0, 30).trim() || null : null);
+
+  // 카드들의 group 값에서 그룹을 만든다: [{ name, cards }], 이름 가나다순, 그룹 없음(name null)은 맨 뒤. 카드 순서는 유지
+  function groupCards(cards) {
+    const map = new Map();
+    for (const c of cards) {
+      const name = c.group || null;
+      if (!map.has(name)) map.set(name, []);
+      map.get(name).push(c);
+    }
+    const out = [...map].map(([name, list]) => ({ name, cards: list }));
+    return out.sort((a, b) => (a.name === null) - (b.name === null) || (a.name === null ? 0 : a.name.localeCompare(b.name, "ko")));
+  }
+
   // 행렬 -> 탭·줄바꿈 구분 글자 (칸 안의 탭·줄바꿈은 공백으로)
   // ponytail: 칸 안 줄바꿈을 따옴표로 감싸지 않고 공백으로 바꿈, 엑셀식 인용이 필요하면 여기서 처리
   function matrixToTsv(rows) {
@@ -101,6 +116,6 @@
     return p;
   }
 
-  globalThis.Lib = { MIN_W, MIN_H, KIND_LABEL, COLORS, validColor, matchCard, sortCards, clampCard, clampCards, matrixToTsv, kindOf, autoName, localWins, planSync };
+  globalThis.Lib = { MIN_W, MIN_H, KIND_LABEL, COLORS, validColor, matchCard, sortCards, cleanGroup, groupCards, clampCard, clampCards, matrixToTsv, kindOf, autoName, localWins, planSync };
   if (typeof module !== "undefined") module.exports = globalThis.Lib;
 })();
