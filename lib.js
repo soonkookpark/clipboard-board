@@ -3,6 +3,14 @@
   const MIN_W = 120, MIN_H = 80;
   const KIND_LABEL = { text: "글", rich: "서식 글", table: "표", image: "이미지" };
 
+  // 카드 색 팔레트는 여기 한 곳. null = 종류별 자동색
+  const COLORS = {
+    butter: { label: "버터", hex: "#FFF4D6" }, mint: { label: "민트", hex: "#DDF3E4" }, sky: { label: "하늘", hex: "#DCEBFB" },
+    pink: { label: "분홍", hex: "#FBE0EA" }, lavender: { label: "라벤더", hex: "#E6E0FA" }, peach: { label: "살구", hex: "#FFE3D1" },
+    gray: { label: "회색", hex: "#ECEAF0" },
+  };
+  const validColor = (k) => typeof k === "string" && Object.prototype.hasOwnProperty.call(COLORS, k);
+
   // 검색 일치: 2자 미만이면 전부 통과, 이름+내용(대소문자 무시)
   function matchCard(card, query) {
     const q = (query || "").trim().toLowerCase();
@@ -93,6 +101,6 @@
     return p;
   }
 
-  globalThis.Lib = { MIN_W, MIN_H, KIND_LABEL, matchCard, sortCards, clampCard, clampCards, matrixToTsv, kindOf, autoName, localWins, planSync };
+  globalThis.Lib = { MIN_W, MIN_H, KIND_LABEL, COLORS, validColor, matchCard, sortCards, clampCard, clampCards, matrixToTsv, kindOf, autoName, localWins, planSync };
   if (typeof module !== "undefined") module.exports = globalThis.Lib;
 })();

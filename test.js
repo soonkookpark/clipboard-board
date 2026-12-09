@@ -39,6 +39,14 @@ assert.strictEqual(L.kindOf({ html: "<b>x</b>", text: "x" }), "rich");
 assert.strictEqual(L.kindOf({ html: null, text: "", image: {} }), "image");
 assert.strictEqual(L.kindOf({ html: null, text: "글", image: null }), "text");
 
+// 카드 색 검증
+assert.strictEqual(L.validColor("mint"), true);
+assert.strictEqual(L.validColor("red"), false);
+assert.strictEqual(L.validColor("__proto__"), false);
+assert.strictEqual(L.validColor(null), false);
+assert.strictEqual(L.validColor(3), false);
+assert.ok(Object.values(L.COLORS).every((c) => /^#[0-9A-F]{6}$/.test(c.hex) && c.label));
+
 // 자동 이름
 assert.strictEqual(L.autoName("table", new Date(2026, 11, 7, 14, 30)), "표 12-07 14:30");
 

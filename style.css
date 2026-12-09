@@ -150,7 +150,7 @@ body[data-view="list"] #stage, body[data-view="list"] .board-only { display: non
 
 /* 목록 */
 .field { display: flex; flex-direction: column; gap: var(--sp-1); margin-bottom: var(--sp-4); }
-.field label { font-weight: 600; font-size: 13px; }
+.field label, .field .lbl { font-weight: 600; font-size: 13px; }
 .search-wrap { position: relative; display: flex; }
 .search-wrap svg { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--text-sub); pointer-events: none; }
 .search-wrap input { flex: 1; min-width: 0; padding-left: 32px; }
@@ -222,6 +222,11 @@ body.selecting .sel { display: inline-block; }
   padding: 0 var(--sp-1) 0 var(--sp-2); background: var(--head); cursor: var(--cur, grab);
   border-bottom: 1px solid rgba(43, 42, 58, 0.06);
 }
+.card.collapsed { height: auto !important; }
+.card.collapsed .card-body { display: none; }
+.card.collapsed .card-head { border-bottom: 0; }
+.fold svg { transition: transform var(--dur); }
+.card.collapsed .fold svg { transform: rotate(-90deg); }
 .card-head > svg { color: var(--text-sub); }
 .name { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--sp-1); font-weight: 600; font-size: 13px; border: 1px solid transparent; border-radius: 6px; padding: 0 var(--sp-1); }
 .name:hover { border-color: rgba(43, 42, 58, 0.3); background: rgba(255, 255, 255, 0.55); }
@@ -301,12 +306,30 @@ body[data-view="board"] #list-empty[data-state="empty"] { display: none; }
 #btn-sync[data-state="fail"]:hover { background: var(--danger-soft); }
 .btn.outline-danger { background: var(--surface); color: var(--danger); border-color: var(--danger); }
 .btn.outline-danger:hover { background: var(--danger-soft); border-color: var(--danger); }
-#sync-dlg { width: min(480px, 92vw); }
-#sync-dlg h2 { margin-bottom: var(--sp-2); }
-#sync-dlg p { margin: 0 0 var(--sp-3); color: var(--text-sub); }
+#sync-dlg, #defaults-dlg { width: min(480px, 92vw); }
+#sync-dlg h2, #defaults-dlg h2 { margin-bottom: var(--sp-2); }
+#sync-dlg p, #defaults-dlg p { margin: 0 0 var(--sp-3); color: var(--text-sub); }
 #sync-dlg .row { display: flex; gap: var(--sp-2); }
 #sync-dlg .row input { flex: 1; min-width: 0; }
 #sync-dlg a { color: var(--accent-hover); font-size: 13px; }
-#sync-dlg .actions { margin-top: var(--sp-4); }
+#sync-dlg .actions, #defaults-dlg .actions { margin-top: var(--sp-4); }
 .err { color: var(--danger); font-weight: 600; }
 .err:empty { display: none; }
+
+/* 카드 색 견본(메뉴·기본값 창 공용): 선택은 색 말고 체크 표시와 굵은 테두리로도 구분 */
+.swatches { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
+#menu .swatches { gap: var(--sp-1); padding: 6px var(--sp-3); }
+.swatch {
+  display: inline-flex; align-items: center; justify-content: center; gap: 2px; min-width: 24px; height: 24px; padding: 0;
+  border: 1px solid rgba(43, 42, 58, 0.3); border-radius: var(--pill); background: var(--head, var(--surface));
+  color: var(--text); font: 600 12px/1 var(--font); cursor: pointer;
+}
+.swatch:not([data-color]) { padding: 0 var(--sp-2); }
+.swatch:hover { border-color: var(--accent); }
+.swatch[aria-checked="true"] { border: 2px solid var(--accent); }
+.swatch[aria-checked="true"]::before { content: "\2713"; }
+.switch { display: flex; align-items: center; gap: var(--sp-3); cursor: pointer; }
+.switch input { appearance: none; position: relative; flex: none; width: 40px; height: 24px; margin: 0; border-radius: var(--pill); background: var(--border); cursor: pointer; transition: background var(--dur); }
+.switch input::after { content: ""; position: absolute; left: 3px; top: 3px; width: 18px; height: 18px; border-radius: 50%; background: var(--surface); transition: transform var(--dur); }
+.switch input:checked { background: var(--accent); }
+.switch input:checked::after { transform: translateX(16px); }

@@ -5,7 +5,7 @@ const L = globalThis.Lib;
 const HEAD = 32, MAX_W = 480, MAX_H = 360;
 const MM_W = 180, MM_H = 140;
 const NS = "http://www.w3.org/2000/svg";
-const DEFAULTS = { width: 4000, height: 3000, zoom: 1, sort: "created", view: "board", sidebarOpen: true };
+const DEFAULTS = { width: 4000, height: 3000, zoom: 1, sort: "created", view: "board", sidebarOpen: true, defColor: null, defCollapsed: false };
 const MSG = {
   empty: "아직 카드가 없습니다. 글·표·이미지를 복사한 뒤 판에서 Ctrl+V를 누르거나 붙여넣기 버튼을 눌러 보세요",
   noResult: "찾는 카드가 없습니다. 다른 검색어를 입력해 보세요",
@@ -269,11 +269,41 @@ async function measure(content) {
 }
 const fit = (s) => ({ w: Math.ceil(clamp(s.w, 220, MAX_W)), h: Math.ceil(clamp(s.h, L.MIN_H, MAX_H)) }); // 재는 쪽의 +2는 카드 테두리, 220은 이름이 보이는 최소 너비
 
+// 카드 색: 자동(null)이면 종류별 색(--head)을 그대로 쓴다. 팔레트는 Lib.COLORS 한 곳
+function tint(node, k) {
+  if (!L.validColor(k)) return;
+  node.dataset.color = k;
+  node.style.setProperty("--head", L.COLORS[k].hex);
+}
+// 색 견본 한 줄(카드 메뉴·기본값 창 공용). 좌우 화살표로 이동
+function swatches(role, cur, pick) {
+  const box = el("div", "swatches");
+  for (const k of [null, ...Object.keys(L.COLORS)]) {
+    const b = el("button", "swatch", k ? "" : "자동");
+    b.type = "button";
+    b.setAttribute("role", role);
+    b.setAttribute("aria-checked", String(k === (L.validColor(cur) ? cur : null)));
+    b.setAttribute("aria-label", k ? L.COLORS[k].label : "자동 (종류별 색)");
+    tint(b, k);
+    b.addEventListener("click", () => pick(k));
+    box.append(b);
+  }
+  box.addEventListener("keydown", (e) => {
+    const bs = [...box.children], i = bs.indexOf(document.activeElement);
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    e.stopPropagation(); // 메뉴의 위아래 이동과 섞이지 않게
+    bs[(i + (e.key === "ArrowRight" ? 1 : bs.length - 1)) % bs.length].focus();
+  });
+  return box;
+}
+
 /* ---------- 카드 요소 ---------- */
 function buildCard(c) {
-  const e = el("div", "card");
+  const e = el("div", "card" + (c.collapsed ? " collapsed" : ""));
   e.dataset.id = c.id;
   e.dataset.kind = c.kind;
+  tint(e, c.color);
   e.tabIndex = 0;
   e.setAttribute("role", "group");
   e.setAttribute("aria-label", `${L.KIND_LABEL[c.kind]} 카드 ${c.name}`);
@@ -290,7 +320,11 @@ function buildCard(c) {
     const r = more.getBoundingClientRect();
     openMenu(menuFor(c), r.left, r.bottom, more);
   });
-  head.append(cb, icon(c.kind), el("span", "kind", L.KIND_LABEL[c.kind]), nameBox, more);
+  const fold = iconBtn("chevron", `${c.name} 접기/펴기`);
+  fold.classList.add("fold");
+  fold.setAttribute("aria-expanded", String(!c.collapsed));
+  fold.addEventListener("click", () => { toggleCollapse(c); els.get(c.id).querySelector(".fold").focus(); });
+  head.append(cb, icon(c.kind), el("span", "kind", L.KIND_LABEL[c.kind]), nameBox, fold, more);
   const body = el("div", "card-body");
   fillBody(body, c);
   e.append(head, body);
@@ -335,6 +369,7 @@ function buildItem(c) {
   const main = el("button", "item-main");
   main.type = "button";
   main.dataset.kind = c.kind;
+  tint(main, c.color);
   main.append(icon(c.kind), el("span", "chip", L.KIND_LABEL[c.kind]), el("span", "item-name", c.name),
     el("span", "item-snip", c.text.trim() ? c.text.trim().slice(0, 80) : "(이미지)"));
   main.addEventListener("click", () => activate(c));
@@ -443,6 +478,7 @@ async function addFromClip(clip, pt) {
   const now = Date.now();
   const card = {
     id: crypto.randomUUID(), name: L.autoName(content.kind, new Date()), ...content, cover: null,
+    color: board.defColor ?? null, collapsed: !!board.defCollapsed,
     ...L.clampCard({ x: pt.x, y: pt.y, ...size }, board.width, board.height), createdAt: now, copiedAt: null,
     updatedAt: now, remoteSha: null, dirty: true,
   };
@@ -499,9 +535,10 @@ function toBoard(e) {
 
 /* ---------- 포인터: 이동·크기·판 끌기 ---------- */
 const CURSORS = { n: "ns-resize", s: "ns-resize", e: "ew-resize", w: "ew-resize", ne: "nesw-resize", sw: "nesw-resize", nw: "nwse-resize", se: "nwse-resize" };
-function dirAt(e, r) {
-  const t = 8, x = e.clientX - r.left, y = e.clientY - r.top;
-  return (y < t ? "n" : y > r.height - t ? "s" : "") + (x < t ? "w" : x > r.width - t ? "e" : "");
+function dirAt(e, ce) {
+  const r = ce.getBoundingClientRect(), t = 8, x = e.clientX - r.left, y = e.clientY - r.top;
+  const v = ce.classList.contains("collapsed") ? "" : y < t ? "n" : y > r.height - t ? "s" : ""; // 접힌 카드는 위아래 크기 조절 없음
+  return v + (x < t ? "w" : x > r.width - t ? "e" : "");
 }
 viewport.addEventListener("pointerdown", (e) => {
   if (e.button !== 0) return;
@@ -517,11 +554,11 @@ viewport.addEventListener("pointerdown", (e) => {
   }
   if (e.target.closest("button,input")) return;
   const c = byId(ce.dataset.id);
-  const dir = dirAt(e, ce.getBoundingClientRect());
+  const dir = dirAt(e, ce);
   g = {
     mode: dir ? "resize" : "move", dir, c, ce, sx: e.clientX, sy: e.clientY,
     o: { x: c.x, y: c.y, w: c.w, h: c.h }, moved: false,
-    click: selectMode || !!e.target.closest(".card-body"),
+    click: selectMode || !!e.target.closest(".card-body") || !!c.collapsed, // 접힌 카드는 머리줄 클릭도 복사
   };
   ce.style.zIndex = ++zTop;
   ce.setPointerCapture(e.pointerId);
@@ -530,7 +567,7 @@ viewport.addEventListener("pointermove", (e) => {
   lastPoint = toBoard(e);
   if (!g) {
     const ce = e.target.closest && e.target.closest(".card");
-    if (ce && !e.target.closest("button,input")) ce.style.setProperty("--cur", CURSORS[dirAt(e, ce.getBoundingClientRect())] || "");
+    if (ce && !e.target.closest("button,input")) ce.style.setProperty("--cur", CURSORS[dirAt(e, ce)] || "");
     return;
   }
   const dx = e.clientX - g.sx, dy = e.clientY - g.sy;
@@ -614,7 +651,7 @@ boardEl.addEventListener("keydown", (e) => {
     const dy = k === "ArrowDown" ? 10 : k === "ArrowUp" ? -10 : 0;
     if (e.shiftKey) {
       c.w = clamp(c.w + dx, L.MIN_W, board.width - c.x);
-      c.h = clamp(c.h + dy, L.MIN_H, board.height - c.y);
+      if (!c.collapsed) c.h = clamp(c.h + dy, L.MIN_H, board.height - c.y);
     } else {
       c.x = clamp(c.x + dx, 0, board.width - c.w);
       c.y = clamp(c.y + dy, 0, board.height - c.h);
@@ -661,14 +698,32 @@ function startRename(c) {
 
 /* ---------- 메뉴 ---------- */
 let menuRet = null;
+function toggleCollapse(c) {
+  const before = { collapsed: !!c.collapsed };
+  c.collapsed = !c.collapsed;
+  renderCard(c);
+  drawMinimap();
+  commit(c, before);
+}
+function setColor(c, k) {
+  const before = { color: c.color ?? null };
+  if (before.color === k) return;
+  c.color = k;
+  renderCard(c);
+  refresh();
+  drawMinimap();
+  commit(c, before);
+}
 function menuFor(c) {
   const items = [
     { label: "내용 보기", run: () => openViewer(c) },
     { label: "복사", run: () => copyCard(c) },
+    { label: c.collapsed ? "펴기" : "접기", run: () => toggleCollapse(c) },
     { label: "이름 변경", run: () => { showCard(c); startRename(c); } },
     { label: "표지 변경", run: () => { coverTarget = c; $("file-cover").click(); } },
   ];
   if (c.cover) items.push({ label: "표지 제거", run: () => { const before = { cover: c.cover }; c.cover = null; renderCard(c); refresh(); commit(c, before); } });
+  items.push({ swatch: true, cur: c.color, run: (k) => setColor(c, k) });
   items.push({ label: "삭제", danger: true, run: () => deleteWithConfirm([c]) });
   return items;
 }
@@ -676,6 +731,7 @@ function openMenu(items, x, y, ret) {
   closeMenu(false);
   menu.replaceChildren();
   for (const it of items) {
+    if (it.swatch) { menu.append(swatches("menuitemradio", it.cur, (k) => { closeMenu(true); it.run(k); })); continue; }
     const b = el("button", "menu-item" + (it.danger ? " danger" : ""), it.label);
     b.type = "button";
     b.setAttribute("role", "menuitem");
@@ -697,12 +753,13 @@ function closeMenu(restore) {
   if (restore && menuRet && menuRet.isConnected) menuRet.focus();
 }
 menu.addEventListener("keydown", (e) => {
-  const items = [...menu.children];
-  const i = items.indexOf(document.activeElement);
-  if (e.key === "ArrowDown") items[(i + 1) % items.length].focus();
-  else if (e.key === "ArrowUp") items[(i - 1 + items.length) % items.length].focus();
-  else if (e.key === "Home") items[0].focus();
-  else if (e.key === "End") items[items.length - 1].focus();
+  const items = [...menu.children]; // 색 견본 줄은 한 칸으로 치고, 들어갈 땐 선택된 색에 초점
+  const i = items.findIndex((r) => r.contains(document.activeElement));
+  const go = (r) => (r.matches("button") ? r : r.querySelector('[aria-checked="true"]')).focus();
+  if (e.key === "ArrowDown") go(items[(i + 1) % items.length]);
+  else if (e.key === "ArrowUp") go(items[(i - 1 + items.length) % items.length]);
+  else if (e.key === "Home") go(items[0]);
+  else if (e.key === "End") go(items[items.length - 1]);
   else if (e.key === "Escape") { e.stopPropagation(); closeMenu(true); }
   else if (e.key === "Tab") closeMenu(false);
   else return;
@@ -920,7 +977,8 @@ function drawMinimap() {
   mm.prepend(...cards.map((c) => {
     const d = el("div", "mm-card");
     d.dataset.kind = c.kind;
-    d.style.cssText = `left:${c.x * mmScale}px;top:${c.y * mmScale}px;width:${c.w * mmScale}px;height:${c.h * mmScale}px`;
+    tint(d, c.color);
+    d.style.cssText += `;left:${c.x * mmScale}px;top:${c.y * mmScale}px;width:${c.w * mmScale}px;height:${(c.collapsed ? 34 : c.h) * mmScale}px`;
     return d;
   }));
   drawMmView();
@@ -1057,6 +1115,7 @@ function normalizeCard(c, seen) {
     image: dataToBlob(c.image), cover: dataToBlob(c.cover),
     x: Math.max(c.x, 0), y: Math.max(c.y, 0), w: Math.max(c.w, L.MIN_W), h: Math.max(c.h, L.MIN_H), createdAt: c.createdAt, copiedAt: num(c.copiedAt) ? c.copiedAt : null,
     updatedAt: num(c.updatedAt) ? c.updatedAt : 0, remoteSha: null, dirty: false,
+    color: L.validColor(c.color) ? c.color : null, collapsed: c.collapsed === true,
   };
 }
 async function importFile(file) {
@@ -1081,7 +1140,9 @@ async function importFile(file) {
   const nb = { ...board };
   if (mode === "replace" && data.board) {
     for (const k of ["width", "height"]) if (num(data.board[k]) && data.board[k] >= 500 && data.board[k] <= 20000) nb[k] = data.board[k];
-    if (nb.width !== board.width || nb.height !== board.height) { nb.updatedAt = Date.now(); nb.dirty = true; }
+    nb.defColor = L.validColor(data.board.defColor) ? data.board.defColor : null;
+    nb.defCollapsed = data.board.defCollapsed === true;
+    if (["width", "height", "defColor", "defCollapsed"].some((k) => nb[k] !== board[k])) { nb.updatedAt = Date.now(); nb.dirty = true; }
   }
   const have = new Set(cards.map((c) => c.id));
   if (mode === "merge") incoming.forEach((c) => { if (have.has(c.id)) c.id = crypto.randomUUID(); });
@@ -1235,8 +1296,9 @@ async function syncNow(manual) {
       board.remoteSha = tree.board.sha;
       if (keepLocal) board.dirty = true;
       else {
-        Object.assign(board, { width: rb.width, height: rb.height, updatedAt: num(rb.updatedAt) ? rb.updatedAt : 0, dirty: false });
+        Object.assign(board, { width: rb.width, height: rb.height, defColor: L.validColor(rb.defColor) ? rb.defColor : null, defCollapsed: rb.defCollapsed === true, updatedAt: num(rb.updatedAt) ? rb.updatedAt : 0, dirty: false });
         applyBoard();
+        if (defDlg.open) renderDefaults();
         clampAll((c) => dbPutRaw(c).catch(() => {}));
         drawMinimap();
         received = true;
@@ -1293,7 +1355,7 @@ async function syncNow(manual) {
     // 판 크기 올리기
     if (board.dirty || !board.remoteSha) {
       const stamp = board.updatedAt;
-      const content = utf8b64(JSON.stringify({ width: board.width, height: board.height, updatedAt: board.updatedAt || 0 }));
+      const content = utf8b64(JSON.stringify({ width: board.width, height: board.height, defColor: board.defColor ?? null, defCollapsed: !!board.defCollapsed, updatedAt: board.updatedAt || 0 }));
       try {
         const res = await gh("PUT", `${base}/contents/board.json`, { message: "update board", content, ...(board.remoteSha ? { sha: board.remoteSha } : {}), branch });
         board.remoteSha = res.content.sha;
@@ -1427,6 +1489,21 @@ syncDlg.addEventListener("close", () => { // 토큰을 입력칸에 남기지 �
   $("s-token").type = "password";
   $("s-show").textContent = "보이기";
 });
+
+/* ---------- 기본값 설정 창 ---------- */
+const defDlg = $("defaults-dlg");
+function renderDefaults() {
+  $("d-color").replaceChildren(swatches("radio", board.defColor, (k) => {
+    board.defColor = k;
+    saveBoard(true); // 누르는 즉시 저장, 동기화 대상
+    renderDefaults();
+    $("d-color").querySelector('[aria-checked="true"]').focus();
+  }));
+  $("d-collapsed").checked = !!board.defCollapsed;
+}
+$("btn-defaults").addEventListener("click", () => { renderDefaults(); defDlg.showModal(); });
+$("d-collapsed").addEventListener("change", (e) => { board.defCollapsed = e.target.checked; saveBoard(true); });
+$("d-close").addEventListener("click", () => defDlg.close());
 
 /* ---------- 시작 ---------- */
 async function init() {
