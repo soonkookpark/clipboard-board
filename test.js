@@ -57,6 +57,47 @@ assert.strictEqual(L.validColor(null), false);
 assert.strictEqual(L.validColor(3), false);
 assert.ok(Object.values(L.COLORS).every((c) => /^#[0-9A-F]{6}$/.test(c.hex) && c.label));
 
+// 헥스 색: 6자리만 유효, 저장은 대문자 #RRGGBB, 3자리는 펼침
+assert.strictEqual(L.validColor("#5b5bd6"), true);
+assert.strictEqual(L.validColor("#abc"), false);
+assert.strictEqual(L.validColor("5b5bd6"), false);
+assert.strictEqual(L.cleanColor("#5b5bd6"), "#5B5BD6");
+assert.strictEqual(L.cleanColor("#abc"), "#AABBCC");
+assert.strictEqual(L.cleanColor("mint"), "mint");
+assert.strictEqual(L.cleanColor("#12345"), null);
+assert.strictEqual(L.cleanColor("red"), null);
+assert.strictEqual(L.cleanColor(7), null);
+assert.strictEqual(L.colorHex("mint"), "#DDF3E4");
+assert.strictEqual(L.colorHex("#abcdef"), "#ABCDEF");
+assert.strictEqual(L.colorHex("x"), null);
+// 글자색: 밝은 바탕은 어두운 글자, 어두운 바탕은 흰 글자. 팔레트 색은 모두 어두운 글자
+assert.strictEqual(L.textOn("#222244"), "#FFFFFF");
+assert.strictEqual(L.textOn("#FFFFFF"), "#2B2A3A");
+assert.strictEqual(L.textOn("#5B5BD6"), "#FFFFFF");
+assert.ok(Object.keys(L.COLORS).every((k) => L.textOn(k) === "#2B2A3A"));
+assert.strictEqual(L.textOn("bad"), "#2B2A3A");
+
+// 그룹 부가 정보 검증
+const gi = L.cleanGroups({ 업무: { color: "#abc", closed: true }, " 공백 ": { color: "mint" }, 나쁨: { color: "red", closed: "yes" }, 숫자: 5, 널: null });
+assert.deepStrictEqual(Object.keys(gi), ["업무", "나쁨"]);
+assert.deepStrictEqual({ ...gi["업무"] }, { color: "#AABBCC", closed: true });
+assert.deepStrictEqual({ ...gi["나쁨"] }, { color: null, closed: false });
+assert.strictEqual(Object.keys(L.cleanGroups([1])).length, 0);
+assert.strictEqual(Object.keys(L.cleanGroups("x")).length, 0);
+assert.strictEqual(Object.keys(L.cleanGroups(null)).length, 0);
+assert.strictEqual(Object.keys(L.cleanGroups(JSON.parse('{"__proto__":{"closed":true}}'))).length, 1);
+assert.strictEqual(Object.getPrototypeOf(L.cleanGroups({})), null);
+const many = {};
+for (let i = 0; i < 250; i++) many["g" + i] = { closed: true };
+assert.strictEqual(Object.keys(L.cleanGroups(many)).length, 200);
+
+// 그룹에 넣기: 겹치면 가장 작은 틀, 어디도 아니면 null
+const bx = [{ name: "큰", x: 0, y: 0, w: 500, h: 500 }, { name: "작은", x: 100, y: 100, w: 100, h: 100 }];
+assert.strictEqual(L.dropGroup({ x: 150, y: 150 }, bx), "작은");
+assert.strictEqual(L.dropGroup({ x: 300, y: 300 }, bx), "큰");
+assert.strictEqual(L.dropGroup({ x: 600, y: 10 }, bx), null);
+assert.strictEqual(L.dropGroup({ x: 10, y: 10 }, []), null);
+
 // 자동 이름
 assert.strictEqual(L.autoName("table", new Date(2026, 11, 7, 14, 30)), "표 12-07 14:30");
 

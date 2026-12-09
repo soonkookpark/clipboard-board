@@ -9,7 +9,29 @@
     pink: { label: "분홍", hex: "#FBE0EA" }, lavender: { label: "라벤더", hex: "#E6E0FA" }, peach: { label: "살구", hex: "#FFE3D1" },
     gray: { label: "회색", hex: "#ECEAF0" },
   };
-  const validColor = (k) => typeof k === "string" && Object.prototype.hasOwnProperty.call(COLORS, k);
+  const isKey = (k) => typeof k === "string" && Object.prototype.hasOwnProperty.call(COLORS, k);
+  // 색 값은 팔레트 키 또는 #RRGGBB
+  const validColor = (k) => isKey(k) || (typeof k === "string" && /^#[0-9a-f]{6}$/i.test(k));
+  // 저장용으로 정리: 팔레트 키는 그대로, #abc/#aabbcc는 대문자 #RRGGBB, 그 밖은 null
+  function cleanColor(v) {
+    if (isKey(v)) return v;
+    const m = typeof v === "string" && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(v.trim());
+    if (!m) return null;
+    return "#" + (m[1].length === 3 ? [...m[1]].map((c) => c + c).join("") : m[1]).toUpperCase();
+  }
+  const colorHex = (k) => (isKey(k) ? COLORS[k].hex : validColor(k) ? k.toUpperCase() : null);
+  // 그 색 바탕에서 대비가 큰 글자색(어두운 글자 또는 흰 글자)
+  const INK = "#2B2A3A", WHITE = "#FFFFFF";
+  const lum = (hex) => {
+    const [r, g, b] = [1, 3, 5].map((i) => { const v = parseInt(hex.slice(i, i + 2), 16) / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  function textOn(k) {
+    const hex = colorHex(k);
+    if (!hex) return INK;
+    const l = lum(hex);
+    return (l + 0.05) / (lum(INK) + 0.05) >= 1.05 / (l + 0.05) ? INK : WHITE;
+  }
 
   // 검색 일치: 2자 미만이면 전부 통과, 이름+내용(대소문자 무시)
   function matchCard(card, query) {
@@ -43,6 +65,31 @@
 
   // 그룹 이름 정리: 문자열이 아니거나 비면 null, 앞뒤 공백 제거, 30자까지
   const cleanGroup = (v) => (typeof v === "string" ? v.trim().slice(0, 30).trim() || null : null);
+
+  // 그룹별 부가 정보 { [이름]: { color, closed } } 정리. 이름이 잘못됐거나 객체가 아닌 항목은 버리고 200개까지. 키 충돌이 없게 프로토타입 없는 객체로 돌려준다
+  function cleanGroups(v) {
+    const out = Object.create(null);
+    if (!v || typeof v !== "object" || Array.isArray(v)) return out;
+    let n = 0;
+    for (const k of Object.keys(v)) {
+      const e = v[k];
+      if (n >= 200) break;
+      if (cleanGroup(k) !== k || !e || typeof e !== "object") continue;
+      out[k] = { color: cleanColor(e.color), closed: e.closed === true };
+      n++;
+    }
+    return out;
+  }
+
+  // 점이 들어가는 그룹 이름. boxes: [{ name, x, y, w, h }], 겹치면 면적이 가장 작은 것, 없으면 null
+  function dropGroup(p, boxes) {
+    let best = null, area = Infinity;
+    for (const b of boxes) {
+      if (p.x < b.x || p.x > b.x + b.w || p.y < b.y || p.y > b.y + b.h) continue;
+      if (b.w * b.h < area) { best = b.name; area = b.w * b.h; }
+    }
+    return best;
+  }
 
   // 카드들의 group 값에서 그룹을 만든다: [{ name, cards }], 이름 가나다순, 그룹 없음(name null)은 맨 뒤. 카드 순서는 유지
   function groupCards(cards) {
@@ -116,6 +163,6 @@
     return p;
   }
 
-  globalThis.Lib = { MIN_W, MIN_H, KIND_LABEL, COLORS, validColor, matchCard, sortCards, cleanGroup, groupCards, clampCard, clampCards, matrixToTsv, kindOf, autoName, localWins, planSync };
+  globalThis.Lib = { MIN_W, MIN_H, KIND_LABEL, COLORS, validColor, cleanColor, colorHex, textOn, cleanGroups, dropGroup, matchCard, sortCards, cleanGroup, groupCards, clampCard, clampCards, matrixToTsv, kindOf, autoName, localWins, planSync };
   if (typeof module !== "undefined") module.exports = globalThis.Lib;
 })();

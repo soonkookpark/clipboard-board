@@ -166,12 +166,16 @@ body[data-view="list"] .filters { grid-template-columns: 1fr 220px; gap: var(--s
   transition: border-color var(--dur), box-shadow var(--dur);
 }
 .item-main:hover { border-color: var(--accent); box-shadow: var(--e1); }
-.item-main > svg { width: 26px; height: 26px; padding: 5px; border-radius: 6px; background: var(--head); }
+.item-main > svg { color: var(--ink, var(--text)); width: 26px; height: 26px; padding: 5px; border-radius: 6px; background: var(--head); }
 /* 종류 글자는 화면 낭독기에만: 눈으로는 아이콘 모양 + 색으로 구분 */
 .item-main .chip, .card-head .kind { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .item-name { flex: 1; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .item .icon-btn, .group-head .icon-btn { border-color: transparent; background: transparent; color: var(--text-sub); }
 .item .icon-btn:hover, .group-head .icon-btn:hover { background: var(--accent-soft); color: var(--text); }
+/* 이 그룹만 보기(눈): 켜지면 색만이 아니라 배경·테두리와 눈동자 채움으로도 구분 */
+.group-head .eye[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-hover); }
+.group-head .eye[aria-pressed="true"] circle { fill: currentColor; }
+.group-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; border: 1px solid rgba(43, 42, 58, 0.35); }
 .item .icon-btn, .group-head .icon-btn { width: 28px; min-height: 28px; }
 /* 그룹 머리줄(아코디언): 줄 전체가 버튼, 펼침은 화살표 방향과 aria-expanded로 */
 .list-group { display: flex; flex-direction: column; gap: var(--sp-1); }
@@ -244,14 +248,17 @@ body.selecting .sel { display: inline-block; }
 .card.collapsed .card-head { border-bottom: 0; }
 .fold svg { transition: transform var(--dur); }
 .card.collapsed .fold svg { transform: rotate(-90deg); }
-.card-head > svg { color: var(--text-sub); }
+.card-head { color: var(--ink, var(--text)); }
+.card-head > svg { color: var(--ink-sub, var(--text-sub)); }
+.card[data-ink="light"] .name:hover { border-color: rgba(255, 255, 255, 0.5); background: rgba(0, 0, 0, 0.28); }
+.card[data-ink="light"] .icon-btn:hover { background: rgba(0, 0, 0, 0.3); }
 .name { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--sp-1); font-weight: 600; font-size: 13px; border: 1px solid transparent; border-radius: 6px; padding: 0 var(--sp-1); }
 .name:hover { border-color: rgba(43, 42, 58, 0.3); background: rgba(255, 255, 255, 0.55); }
 .name-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .name .pen { opacity: 0; width: 12px; height: 12px; }
 .name:hover .pen { opacity: 1; }
 .name-input { flex: 1; min-width: 0; min-height: 24px; padding: 0 var(--sp-1); font-weight: 600; font-size: 13px; border-radius: 6px; }
-.card .icon-btn { width: 24px; min-height: 24px; border-color: transparent; background: transparent; border-radius: 6px; }
+.card .icon-btn { color: var(--ink, var(--text)); width: 24px; min-height: 24px; border-color: transparent; background: transparent; border-radius: 6px; }
 .card .icon-btn:hover { background: rgba(255, 255, 255, 0.7); }
 .card-body { flex: 1; min-height: 0; overflow: hidden; padding: var(--sp-2) var(--sp-3); cursor: var(--cur, pointer); contain: paint; }
 .card-body[data-mode="image"], .card-body[data-mode="cover"] { padding: 0; }
@@ -261,17 +268,38 @@ body.selecting .sel { display: inline-block; }
 body.selecting .card-body { cursor: var(--cur, default); }
 .measure { position: absolute; left: -99999px; top: 0; visibility: hidden; width: max-content; max-width: 2000px; }
 
-/* 그룹 틀: 카드 뒤에 깔리고 클릭은 통과, 이름표만 눌린다 */
+/* 그룹 틀: 카드 뒤에 깔리고 클릭은 통과, 이름표만 눌린다. 그룹 색(--gc)이 있으면 옅은 배경 + 진한 테두리 */
 .group-frame {
   position: absolute; z-index: -1; pointer-events: none; border-radius: var(--radius-lg);
   border: 1.5px dashed color-mix(in srgb, var(--accent) 55%, transparent); background: color-mix(in srgb, var(--accent) 5%, transparent);
 }
+.group-frame.colored { border-color: color-mix(in srgb, var(--gc) 55%, var(--text)); background: color-mix(in srgb, var(--gc) 28%, transparent); }
+.group-frame.drop { border-style: solid; background: color-mix(in srgb, var(--gc, var(--accent)) 40%, transparent); }
+.group-frame.leave { opacity: 0.3; }
 .group-label {
-  position: absolute; z-index: 1000000; max-width: 240px; height: 22px; padding: 0 var(--sp-2); pointer-events: auto;
+  position: absolute; z-index: 1000000; display: flex; align-items: center; max-width: 260px; height: 24px; touch-action: none; user-select: none;
   border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); border-radius: 7px; background: var(--accent-soft); color: var(--accent-hover);
-  font: 600 12px/20px var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
 }
+.group-label.colored { border-color: color-mix(in srgb, var(--gc) 55%, var(--text)); background: var(--gc); color: var(--ink); }
 .group-label:hover { border-color: var(--accent); }
+.group-label .icon-btn { flex: none; width: 24px; min-height: 22px; height: 22px; border: 0; border-radius: 6px; background: transparent; color: inherit; }
+.group-label .icon-btn:hover { background: rgba(255, 255, 255, 0.45); }
+.group-label .icon-btn svg { transition: transform var(--dur); }
+.group-label.closed .gl-fold svg { transform: rotate(-90deg); }
+.gl-main {
+  min-width: 0; height: 100%; padding: 0 var(--sp-2) 0 2px; border: 0; background: transparent; color: inherit;
+  font: 600 12px/22px var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: grab;
+}
+.group-label.closed { border-style: dashed; box-shadow: var(--e1); }
+.group-label.dim { opacity: 0.3; }
+.group-label.hit { outline: 2px solid var(--accent); outline-offset: 1px; }
+.group-label.hit .gl-main::after { content: " · 검색됨"; font-weight: 500; }
+.group-label.drop { outline: 3px solid var(--accent); outline-offset: 2px; }
+.card.leaving { outline: 2px dashed var(--danger); outline-offset: 2px; }
+.card.leaving::after {
+  content: "놓으면 그룹에서 빠짐"; position: absolute; left: 50%; bottom: var(--sp-2); transform: translateX(-50%); pointer-events: none; white-space: nowrap;
+  padding: 2px var(--sp-3); border-radius: var(--pill); background: var(--danger); color: var(--surface); font-size: 12px; font-weight: 600;
+}
 
 /* 미니맵 */
 #minimap {
@@ -279,6 +307,7 @@ body.selecting .card-body { cursor: var(--cur, default); }
   background: var(--surface); border: 1px solid var(--border-soft); border-radius: var(--radius); box-shadow: var(--e2);
   cursor: crosshair; touch-action: none;
 }
+.mm-grp { width: 8px; height: 6px; background: var(--head, var(--accent)); }
 .mm-card { position: absolute; background: var(--head); border: 1px solid rgba(43, 42, 58, 0.35); border-radius: 2px; }
 #mm-view { position: absolute; border: 2px solid var(--accent); border-radius: 3px; background: rgba(91, 91, 214, 0.08); pointer-events: none; }
 
@@ -335,13 +364,13 @@ body[data-view="board"] #list-empty[data-state="empty"] { display: none; }
 #btn-sync[data-state="fail"]:hover { background: var(--danger-soft); }
 .btn.outline-danger { background: var(--surface); color: var(--danger); border-color: var(--danger); }
 .btn.outline-danger:hover { background: var(--danger-soft); border-color: var(--danger); }
-#sync-dlg, #defaults-dlg, #group-dlg { width: min(480px, 92vw); }
-#sync-dlg h2, #defaults-dlg h2, #group-dlg h2 { margin-bottom: var(--sp-2); }
+#sync-dlg, #defaults-dlg, #group-dlg, #color-dlg { width: min(480px, 92vw); }
+#sync-dlg h2, #defaults-dlg h2, #group-dlg h2, #color-dlg h2 { margin-bottom: var(--sp-2); }
 #sync-dlg p, #defaults-dlg p, #group-dlg p { margin: 0 0 var(--sp-3); color: var(--text-sub); }
 #sync-dlg .row { display: flex; gap: var(--sp-2); }
 #sync-dlg .row input { flex: 1; min-width: 0; }
 #sync-dlg a { color: var(--accent-hover); font-size: 13px; }
-#sync-dlg .actions, #defaults-dlg .actions, #group-dlg .actions { margin-top: var(--sp-4); }
+#sync-dlg .actions, #defaults-dlg .actions, #group-dlg .actions, #color-dlg .actions { margin-top: var(--sp-4); }
 .err { color: var(--danger); font-weight: 600; }
 .err:empty { display: none; }
 
@@ -354,6 +383,14 @@ body[data-view="board"] #list-empty[data-state="empty"] { display: none; }
   color: var(--text); font: 600 12px/1 var(--font); cursor: pointer;
 }
 .swatch:not([data-color]) { padding: 0 var(--sp-2); }
+.swatch[data-color] { color: var(--ink, var(--text)); }
+/* 직접 고르기: 무지개 테두리 원, 고른 색이 있으면 안쪽을 그 색으로 */
+.swatch.custom {
+  width: 24px; border: 3px solid transparent;
+  background: linear-gradient(var(--head, var(--surface)), var(--head, var(--surface))) padding-box, conic-gradient(#E5484D, #F5A524, #46A758, #12A594, #3E63DD, #8E4EC6, #E5484D) border-box;
+}
+.swatch.custom[aria-checked="true"] { border: 3px solid transparent; outline: 2px solid var(--accent); outline-offset: 1px; }
+.swatch.custom:not([data-color])::before { content: "+"; }
 .swatch:hover { border-color: var(--accent); }
 .swatch[aria-checked="true"] { border: 2px solid var(--accent); }
 .swatch[aria-checked="true"]::before { content: "\2713"; }
@@ -362,3 +399,9 @@ body[data-view="board"] #list-empty[data-state="empty"] { display: none; }
 .switch input::after { content: ""; position: absolute; left: 3px; top: 3px; width: 18px; height: 18px; border-radius: 50%; background: var(--surface); transition: transform var(--dur); }
 .switch input:checked { background: var(--accent); }
 .switch input:checked::after { transform: translateX(16px); }
+
+/* 색 직접 고르기 창 */
+#k-native { width: 56px; height: 34px; padding: 2px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); cursor: pointer; }
+#k-preview { margin-top: var(--sp-2); padding: var(--sp-4); border: 1px solid var(--border); border-radius: var(--radius); text-align: center; font-size: 18px; font-weight: 700; }
+.menu-sw { border-top: 1px solid var(--border-soft); margin-top: var(--sp-1); padding-top: var(--sp-1); }
+.menu-title { padding: 2px var(--sp-3) 0; color: var(--text-sub); font-size: 12px; font-weight: 600; }
