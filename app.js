@@ -363,6 +363,32 @@ function place(c, e = els.get(c.id)) {
   e.hidden = hiddenCard(c);
   e.style.left = c.x + "px"; e.style.top = c.y + "px";
   e.style.width = c.w + "px"; e.style.height = c.h + "px";
+  e.style.zIndex = c.z || 0;
+}
+// 앞뒤 순서(z)는 PC별 로컬 상태: 동기화 표시 없이 저장하고, 동기화로 받아도 덮지 않는다
+function front(c) {
+  if (c.z === zTop) return;
+  c.z = ++zTop;
+  place(c);
+  persist(c, true);
+}
+// 순서만 유지한 채 1..N으로 다시 매김(이름표 z-index에 닿지 않게). 저장은 그 카드가 다음에 저장될 때
+function renumberZ() {
+  cards.map((c, i) => [c, i]).sort((a, b) => (a[0].z || 0) - (b[0].z || 0) || a[1] - b[1]).forEach(([c], i) => { c.z = i + 1; });
+  zTop = cards.length;
+}
+function sendBack(c) {
+  const rest = cards.filter((o) => o !== c);
+  if (!rest.length || c.z < Math.min(...rest.map((o) => o.z))) return;
+  c.z = Math.min(...rest.map((o) => o.z)) - 1;
+  if (c.z < 0) { // 0 미만이면 이 카드를 맨 밑으로 두고 전체를 다시 매김
+    c.z = -1;
+    renumberZ();
+    cards.forEach((o) => { place(o); persist(o, true); });
+    return;
+  }
+  place(c);
+  persist(c, true);
 }
 function renderCard(c) {
   const old = els.get(c.id);
@@ -571,7 +597,7 @@ async function addFromClip(clip, pt) {
   const card = {
     id: crypto.randomUUID(), name: L.autoName(content.kind, new Date()), ...content, cover: null,
     color: board.defColor ?? null, collapsed: !!board.defCollapsed, group: null,
-    ...L.clampCard({ x: pt.x, y: pt.y, ...size }, board.width, board.height), createdAt: now, copiedAt: null,
+    ...L.clampCard({ x: pt.x, y: pt.y, ...size }, board.width, board.height), createdAt: now, copiedAt: null, z: ++zTop,
     updatedAt: now, remoteSha: null, dirty: true,
   };
   try { await dbPut(card); } catch (err) { return notify(saveErrMsg(err), true); }
@@ -661,7 +687,7 @@ viewport.addEventListener("pointerdown", (e) => {
     o: { x: c.x, y: c.y, w: c.w, h: c.h }, moved: false,
     click: selectMode || !!e.target.closest(".card-body") || !!c.collapsed, // 접힌 카드는 머리줄 클릭도 복사
   };
-  ce.style.zIndex = ++zTop;
+  front(c);
   ce.setPointerCapture(e.pointerId);
 });
 viewport.addEventListener("pointermove", (e) => {
@@ -815,6 +841,7 @@ boardEl.addEventListener("keydown", (e) => {
   if (!ce.classList || !ce.classList.contains("card")) return;
   const c = byId(ce.dataset.id);
   const k = e.key;
+  if (/^(Enter|F2|ContextMenu|F10|Arrow)/.test(k)) front(c);
   if (k === "Enter") { e.preventDefault(); activate(c); }
   else if (k === "F2") { e.preventDefault(); startRename(c); }
   else if (k === "Delete") { e.preventDefault(); deleteWithConfirm([c]); }
@@ -900,6 +927,7 @@ function menuFor(c) {
     { label: c.collapsed ? "펴기" : "접기", run: () => toggleCollapse(c) },
     { label: "이름 변경", run: () => { showCard(c); startRename(c); } },
     { label: "그룹 지정…", run: () => assignGroup([c]) },
+    { label: "맨 뒤로 보내기", run: () => sendBack(c) },
     { label: "표지 변경", run: () => { coverTarget = c; $("file-cover").click(); } },
   ];
   if (c.cover) items.push({ label: "표지 제거", run: () => { const before = { cover: c.cover }; c.cover = null; renderCard(c); refresh(); commit(c, before); } });
@@ -958,14 +986,60 @@ window.addEventListener("resize", () => closeMenu(false));
 /* ---------- 그룹 ---------- */
 // 그룹은 따로 저장하지 않고 카드들의 group 값에서 만든다
 const grpDlg = $("group-dlg");
-// -> 입력한 이름(비면 ""), 취소는 null
-function askGroup(title, desc, value, canRemove) {
+// -> 입력한 이름(비면 ""), 취소는 null. renaming: 이름 변경 모드(value 그룹은 목록에서 뺌)
+let gsRows = [], gsActive = -1, gsTouched = false; // gsTouched: 글자를 고치기 전에는 걸러내지 않고 전부 보여 준다
+function gsRender() {
+  const gl = $("g-list"), name = $("g-name"), q = gsTouched ? name.value.trim() : "", ql = q.toLowerCase(), cur = grpDlg.dataset.cur, self = grpDlg.dataset.self;
+  const all = L.groupCards(cards).filter((x) => x.name !== null && x.name !== self);
+  const rows = all.filter((x) => x.name.toLowerCase().includes(ql)).map((x) => ({ name: x.name, count: x.cards.length }));
+  const nm = L.cleanGroup(q);
+  if (nm && !all.some((x) => x.name === nm)) rows.unshift({ name: nm, add: true });
+  gsRows = rows;
+  gsActive = Math.min(gsActive, rows.length - 1);
+  gl.replaceChildren(...rows.map((r, i) => {
+    const o = el("div", "g-opt" + (r.add ? " add" : ""));
+    o.id = "g-o" + i;
+    o.setAttribute("role", "option");
+    o.setAttribute("aria-selected", String(!r.add && r.name === cur));
+    if (r.add) {
+      o.append(icon("plus"), el("span", "g-name", `'${r.name}' 새 그룹 만들기`));
+    } else {
+      const dot = el("span", "group-dot"), hex = L.colorHex(board.groups[r.name]?.color);
+      if (hex) dot.style.background = hex; else dot.classList.add("plain");
+      dot.setAttribute("aria-hidden", "true");
+      const nmEl = el("span", "g-name"), k = ql ? r.name.toLowerCase().indexOf(ql) : -1;
+      if (k < 0) nmEl.append(r.name);
+      else nmEl.append(r.name.slice(0, k), el("b", "", r.name.slice(k, k + ql.length)), r.name.slice(k + ql.length));
+      o.append(dot, nmEl);
+      if (r.name === cur) o.append(icon("check"), el("span", "g-sub", "현재"));
+      o.append(el("span", "g-sub", self ? `합치기 · ${r.count}개` : `${r.count}개`));
+    }
+    return o;
+  }));
+  gl.hidden = !rows.length;
+  $("g-cap").hidden = !all.length;
+  $("g-none").hidden = !!all.length || !!self;
+  gsMark();
+}
+function gsMark() {
+  const gl = $("g-list");
+  [...gl.children].forEach((o, i) => o.classList.toggle("active", i === gsActive));
+  const a = gl.children[gsActive];
+  $("g-name").setAttribute("aria-activedescendant", a ? a.id : "");
+  if (a) a.scrollIntoView({ block: "nearest" });
+}
+function askGroup(title, desc, value, canRemove, renaming) {
   return new Promise((res) => {
     $("g-title").textContent = title;
     $("g-desc").textContent = desc;
     $("g-name").value = value;
     $("g-remove").hidden = !canRemove;
-    $("g-list").replaceChildren(...L.groupCards(cards).filter((x) => x.name !== null).map((x) => { const o = el("option"); o.value = x.name; return o; }));
+    $("g-help").textContent = "최대 30자";
+    grpDlg.dataset.cur = renaming ? "" : value;
+    grpDlg.dataset.self = renaming ? value : "";
+    gsActive = -1;
+    gsTouched = false;
+    gsRender();
     grpDlg.returnValue = "cancel";
     grpDlg.addEventListener("close", () => res(grpDlg.returnValue === "ok" ? $("g-name").value : grpDlg.returnValue === "remove" ? "" : null), { once: true });
     grpDlg.showModal();
@@ -975,8 +1049,25 @@ function askGroup(title, desc, value, canRemove) {
 $("g-ok").addEventListener("click", () => grpDlg.close("ok"));
 $("g-remove").addEventListener("click", () => grpDlg.close("remove"));
 $("g-cancel").addEventListener("click", () => grpDlg.close("cancel"));
+$("g-name").addEventListener("input", () => { gsTouched = true; gsActive = -1; gsRender(); });
+$("g-list").addEventListener("click", (e) => {
+  const o = e.target.closest(".g-opt");
+  if (!o) return;
+  $("g-name").value = gsRows[[...$("g-list").children].indexOf(o)].name;
+  grpDlg.close("ok");
+});
 $("g-name").addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); grpDlg.close("ok"); }
+  if (e.isComposing) return;
+  if (e.key === "Enter") {
+    e.preventDefault();
+    if (gsRows[gsActive]) $("g-name").value = gsRows[gsActive].name;
+    grpDlg.close("ok");
+  } else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && gsRows.length) {
+    e.preventDefault();
+    const n = gsRows.length, d = e.key === "ArrowDown" ? 1 : -1;
+    gsActive = gsActive < 0 ? (d > 0 ? 0 : n - 1) : (gsActive + d + n) % n;
+    gsMark();
+  }
 });
 // 카드마다 commit. 이미 그 그룹이면 건너뜀
 function setGroup(list, name) {
@@ -994,7 +1085,7 @@ async function assignGroup(list) {
 }
 async function renameGroup(name) {
   const list = cards.filter((c) => c.group === name);
-  const g = L.cleanGroup(await askGroup("그룹 이름 변경", `"${name}" 그룹 (카드 ${list.length}개). 다른 그룹과 같은 이름으로 바꾸면 합쳐집니다.`, name, false));
+  const g = L.cleanGroup(await askGroup("그룹 이름 변경", `"${name}" 그룹 (카드 ${list.length}개). 다른 그룹과 같은 이름으로 바꾸면 합쳐집니다.`, name, false, true));
   if (!g || g === name) return;
   if (focusGroup === name) focusGroup = g;
   closedGroups.delete(name);
@@ -1378,6 +1469,7 @@ function showCard(c) {
   viewport.scrollLeft = (c.x + c.w / 2) * z - viewport.clientWidth / 2;
   viewport.scrollTop = (c.y + c.h / 2) * z - viewport.clientHeight / 2;
   const e = els.get(c.id);
+  front(c);
   if (!e) return;
   e.classList.add("flash");
   setTimeout(() => e.classList.remove("flash"), 1600);
@@ -1465,6 +1557,7 @@ function normalizeCard(c, seen) {
     html: typeof c.html === "string" && c.html ? sanitizeHtml(c.html) || null : null, // 가져온 파일도 신뢰하지 않는다
     image: dataToBlob(c.image), cover: dataToBlob(c.cover),
     x: Math.max(c.x, 0), y: Math.max(c.y, 0), w: Math.max(c.w, L.MIN_W), h: Math.max(c.h, L.MIN_H), createdAt: c.createdAt, copiedAt: num(c.copiedAt) ? c.copiedAt : null,
+    z: Number.isInteger(c.z) && c.z >= 0 ? c.z : 0,
     updatedAt: num(c.updatedAt) ? c.updatedAt : 0, remoteSha: null, dirty: false,
     color: L.cleanColor(c.color), collapsed: c.collapsed === true, group: L.cleanGroup(c.group),
   };
@@ -1517,6 +1610,7 @@ async function importFile(file) {
   board = nb;
   cards = mode === "replace" ? incoming : cards.concat(incoming);
   selected.clear();
+  renumberZ();
   applyBoard();
   renderAllCards();
   refresh();
@@ -1664,8 +1758,8 @@ async function syncNow(manual) {
     const busy = busyIds(), puts = [], dels = [], shown = [];
     for (const r of plan.take) {
       if (busy.has(r.id)) continue; // 이번 회차는 건너뜀: remoteSha가 그대로라 다음에 다시 받는다
-      const n = Object.assign(got.get(r.id), L.clampCard(got.get(r.id), board.width, board.height), { remoteSha: r.sha, dirty: false });
       const old = byId(r.id);
+      const n = Object.assign(got.get(r.id), L.clampCard(got.get(r.id), board.width, board.height), { remoteSha: r.sha, dirty: false, z: old ? old.z : ++zTop });
       if (old) Object.assign(old, n); else cards.push(n);
       puts.push(old || n);
       shown.push(old || n);
@@ -1914,6 +2008,7 @@ async function init() {
       c.dirty = !!c.dirty;
       c.group = L.cleanGroup(c.group);
     });
+    renumberZ();
   } catch {
     loadError = true;
     cards = [];

@@ -32,6 +32,7 @@
   <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 4v2M12 18v2M4 12h2M18 12h2M6.300 6.300l1.400 1.400M16.300 16.300l1.400 1.400M6.300 17.700l1.400-1.400M16.300 7.700l1.400-1.400"/></symbol>
   <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="7.500"/><path d="M12 2.500v3M12 18.500v3M2.500 12h3M18.500 12h3"/></symbol>
   <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.500 12C5 7.500 8.300 5.500 12 5.500s7 2 9.500 6.500c-2.500 4.500-5.800 6.500-9.500 6.500S5 16.500 2.500 12z"/><circle cx="12" cy="12" r="2.800"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.500l4.500 4.500L19 7.500"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M6 12h12M12 6v12"/></symbol>
 </svg>
 
@@ -185,12 +186,14 @@
   <p id="g-desc" class="s-desc"></p>
   <div class="field">
     <label for="g-name">그룹 이름</label>
-    <input id="g-name" type="text" maxlength="30" list="g-list" autocomplete="off" placeholder="예: 견적" aria-describedby="g-help">
-    <datalist id="g-list"></datalist>
-    <small id="g-help">최대 30자. 비워서 확인하면 그룹에서 빠집니다</small>
+    <input id="g-name" type="text" maxlength="30" autocomplete="off" placeholder="새 이름을 쓰거나 아래에서 고르세요" role="combobox" aria-controls="g-list" aria-expanded="true" aria-autocomplete="list" aria-activedescendant="" aria-describedby="g-help">
+    <div id="g-cap" class="g-cap">기존 그룹</div>
+    <div id="g-list" class="g-list" role="listbox" aria-labelledby="g-cap"></div>
+    <p id="g-none" class="g-none" hidden>아직 그룹이 없습니다. 이름을 쓰면 새 그룹이 만들어집니다.</p>
+    <small id="g-help">최대 30자</small>
   </div>
   <div class="actions">
-    <button id="g-remove" class="btn outline-danger" type="button" hidden>그룹에서 빼기</button>
+    <button id="g-remove" class="btn ghost g-remove" type="button" hidden>그룹에서 빼기</button>
     <button id="g-cancel" class="btn" type="button">취소</button>
     <button id="g-ok" class="btn primary" type="button">확인</button>
   </div>
