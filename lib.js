@@ -163,6 +163,24 @@
     return p;
   }
 
-  globalThis.Lib = { MIN_W, MIN_H, KIND_LABEL, COLORS, validColor, cleanColor, colorHex, textOn, cleanGroups, dropGroup, matchCard, sortCards, cleanGroup, groupCards, clampCard, clampCards, matrixToTsv, kindOf, autoName, localWins, planSync };
+  // 앞뒤 순서(z) 계산. items: [{id, z}]. 정렬은 z, 같으면 입력 순서
+  const byZ = (items) => items.map((c, i) => [c, i]).sort((a, b) => (a[0].z || 0) - (b[0].z || 0) || a[1] - b[1]).map((x) => x[0]);
+  // ids를 맨 위로 올릴 때 올릴 순서(z 오름차순 id들). 이미 최상위 연속 블록이면 null
+  function topBlock(items, ids) {
+    const sorted = byZ(items), sub = sorted.filter((c) => ids.has(c.id)).map((c) => c.id);
+    return sub.length && sorted.slice(-sub.length).every((c) => ids.has(c.id)) ? null : sub;
+  }
+  // ids를 상대 순서 유지한 채 전체 맨 뒤로: 새 z(1..N)를 Map(id -> z)로
+  function backZ(items, ids) {
+    const s = byZ(items);
+    return new Map([...s.filter((c) => ids.has(c.id)), ...s.filter((c) => !ids.has(c.id))].map((c, i) => [c.id, i + 1]));
+  }
+  // 한 묶음(그룹) 안에서 id만 맨 뒤로: 묶음이 쓰던 z 값들을 그대로 다시 나눠 묶음의 위치는 유지. Map(id -> z)
+  function sendFirstZ(items, id) {
+    const s = byZ(items), zs = s.map((c) => c.z || 0);
+    return new Map([...s.filter((c) => c.id === id), ...s.filter((c) => c.id !== id)].map((c, i) => [c.id, zs[i]]));
+  }
+
+  globalThis.Lib = { topBlock, backZ, sendFirstZ, MIN_W, MIN_H, KIND_LABEL, COLORS, validColor, cleanColor, colorHex, textOn, cleanGroups, dropGroup, matchCard, sortCards, cleanGroup, groupCards, clampCard, clampCards, matrixToTsv, kindOf, autoName, localWins, planSync };
   if (typeof module !== "undefined") module.exports = globalThis.Lib;
 })();

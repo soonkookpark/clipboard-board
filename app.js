@@ -363,14 +363,50 @@ function place(c, e = els.get(c.id)) {
   e.hidden = hiddenCard(c);
   e.style.left = c.x + "px"; e.style.top = c.y + "px";
   e.style.width = c.w + "px"; e.style.height = c.h + "px";
-  e.style.zIndex = c.z || 0;
+  e.style.zIndex = (c.z || 0) * 2; // 짝수층: 그룹 틀이 자기 그룹 카드 바로 아래(홀수)층에 낀다
 }
 // 앞뒤 순서(z)는 PC별 로컬 상태: 동기화 표시 없이 저장하고, 동기화로 받아도 덮지 않는다
+// 그룹 카드는 먼저 그룹을 통째로 올리고, 그다음 그 카드를 그룹 안에서 맨 위로
 function front(c) {
+  if (c.group) frontGroup(c.group);
   if (c.z === zTop) return;
   c.z = ++zTop;
   place(c);
   persist(c, true);
+  if (c.group) layerFrames();
+}
+// list를 상대 순서 유지한 채 맨 위 블록으로. 이미 최상위 연속 블록이면 false
+function raise(list) {
+  const ord = L.topBlock(cards, new Set(list.map((c) => c.id)));
+  if (!ord) return false;
+  ord.forEach((id) => { const c = byId(id); c.z = ++zTop; place(c); persist(c, true); });
+  return true;
+}
+function frontGroup(name) {
+  if (raise(cards.filter((c) => c.group === name))) layerFrames();
+}
+// 새로 그룹에 들어온 카드(fresh)는 그 그룹 블록의 맨 위로
+function joinFront(name, fresh) {
+  raise(cards.filter((c) => c.group === name && !fresh.includes(c)));
+  raise(fresh);
+}
+// 틀·이름표 층만 갱신(다시 그리지 않음): 틀은 그룹 최소 z 카드 바로 아래, 이름표는 모든 카드·끌기 중 카드(999999) 위에서 그룹 순서대로
+function layerFrames() {
+  const r = new Map();
+  cards.forEach((c) => { if (c.group) { const q = r.get(c.group) || [Infinity, -Infinity]; q[0] = Math.min(q[0], c.z || 0); q[1] = Math.max(q[1], c.z || 0); r.set(c.group, q); } });
+  boardEl.querySelectorAll(".group-frame,.group-label").forEach((n) => {
+    const q = r.get(n.dataset.name);
+    if (q) n.style.zIndex = n.matches(".group-frame") ? q[0] * 2 - 1 : 1000000 + q[1];
+  });
+}
+function applyZ(m) { // Map(id -> z)에서 바뀐 카드만 반영
+  m.forEach((z, id) => { const c = byId(id); if (c.z !== z) { c.z = z; place(c); persist(c, true); } });
+  zTop = Math.max(zTop, ...cards.map((c) => c.z || 0));
+  layerFrames();
+}
+function sendGroupBack(name) {
+  const ids = new Set(cards.filter((c) => c.group === name).map((c) => c.id));
+  applyZ(L.backZ(cards, ids));
 }
 // 순서만 유지한 채 1..N으로 다시 매김(이름표 z-index에 닿지 않게). 저장은 그 카드가 다음에 저장될 때
 function renumberZ() {
@@ -378,6 +414,7 @@ function renumberZ() {
   zTop = cards.length;
 }
 function sendBack(c) {
+  if (c.group) return applyZ(L.sendFirstZ(cards.filter((o) => o.group === c.group), c.id)); // 그룹 안에서만
   const rest = cards.filter((o) => o !== c);
   if (!rest.length || c.z < Math.min(...rest.map((o) => o.z))) return;
   c.z = Math.min(...rest.map((o) => o.z)) - 1;
@@ -664,6 +701,7 @@ viewport.addEventListener("pointerdown", (e) => {
   const lb = e.target.closest(".group-label");
   if (lb) { // 이름표: 끌면 그룹 전체 이동, 끌지 않고 놓으면 메뉴
     if (e.target.closest(".gl-fold")) return;
+    frontGroup(lb.dataset.name);
     const list = cards.filter((c) => c.group === lb.dataset.name);
     const nodes = [...boardEl.querySelectorAll(".group-frame,.group-label")].filter((n) => n.dataset.name === lb.dataset.name).map((n) => ({ n, name: n.dataset.name, sel: n.matches(".group-frame") ? ".group-frame" : ".group-label", l: parseFloat(n.style.left), t: parseFloat(n.style.top) }));
     g = { mode: "gmove", list, nodes, o: list.map((c) => ({ x: c.x, y: c.y })), main: lb.querySelector(".gl-main"), sx: e.clientX, sy: e.clientY, moved: false };
@@ -793,6 +831,7 @@ function endPointer(e) {
     const c = gg.c, from = c.group || null, to = L.dropGroup(toBoard(e), dropBoxes(c, gg.o));
     if (to !== from) {
       c.group = to;
+      if (to) joinFront(to, [c]);
       refresh();
       notify(to ? `'${to}' 그룹에 넣었습니다` : "그룹에서 뺐습니다");
       return commit(c, { x: gg.o.x, y: gg.o.y, group: from });
@@ -817,7 +856,7 @@ boardEl.addEventListener("dblclick", (e) => {
 });
 boardEl.addEventListener("contextmenu", (e) => {
   const lb = e.target.closest(".group-label");
-  if (lb) { e.preventDefault(); return openMenu(groupMenu(lb.dataset.name), e.clientX, e.clientY, lb.querySelector(".gl-main")); }
+  if (lb) { e.preventDefault(); frontGroup(lb.dataset.name); return openMenu(groupMenu(lb.dataset.name), e.clientX, e.clientY, lb.querySelector(".gl-main")); }
   const ce = e.target.closest(".card");
   if (!ce) return;
   e.preventDefault();
@@ -832,6 +871,7 @@ boardEl.addEventListener("keydown", (e) => {
     if (k === "ContextMenu" || (e.shiftKey && k === "F10")) { e.preventDefault(); openGroupMenu(ce); }
     else if (k.startsWith("Arrow") && !e.shiftKey) { // Shift+방향키는 카드 크기 조절용이라 그룹에는 없다
       e.preventDefault();
+      frontGroup(name);
       const list = cards.filter((c) => c.group === name), o = list.map((c) => ({ x: c.x, y: c.y }));
       shiftCards(list, o, k === "ArrowRight" ? 10 : k === "ArrowLeft" ? -10 : 0, k === "ArrowDown" ? 10 : k === "ArrowUp" ? -10 : 0);
       list.forEach((c, i) => { if (c.x !== o[i].x || c.y !== o[i].y) commit(c, o[i]); });
@@ -1075,6 +1115,7 @@ function setGroup(list, name) {
   const g = L.cleanGroup(name), todo = list.filter((c) => (c.group || null) !== g);
   const befores = todo.map((c) => ({ group: c.group || null }));
   todo.forEach((c) => { c.group = g; });
+  if (g) joinFront(g, todo);
   refresh();
   todo.forEach((c, i) => commit(c, befores[i]));
 }
@@ -1128,6 +1169,7 @@ function setGroupColor(name, k) {
 }
 function openGroupMenu(ret) {
   const r = ret.getBoundingClientRect();
+  frontGroup(ret.closest(".group-label").dataset.name);
   openMenu(groupMenu(ret.closest(".group-label").dataset.name), r.left, r.bottom, ret);
 }
 function groupMenu(name) {
@@ -1138,6 +1180,7 @@ function groupMenu(name) {
     { label: "카드 모두 펴기", run: () => list.filter((c) => c.collapsed).forEach((c) => toggleCollapse(c)) },
     { title: "그룹 색", swatch: true, cur: board.groups[name]?.color ?? null, run: (k) => setGroupColor(name, k) },
     { title: "카드 색 한꺼번에", swatch: true, cur: colors.size === 1 ? [...colors][0] : undefined, run: (k) => list.forEach((c) => setColor(c, k)) },
+    { label: "그룹 맨 뒤로 보내기", run: () => sendGroupBack(name) },
     { label: "그룹 이름 변경…", run: () => renameGroup(name) },
     { label: "그룹 풀기", danger: true, run: () => ungroup(name) },
   ];
@@ -1197,6 +1240,7 @@ function drawFrames() {
     lb.append(fold, main);
     boardEl.append(lb);
   }
+  layerFrames();
   if (back) [...boardEl.querySelectorAll(".group-label")].find((n) => n.dataset.name === back.name)?.querySelector(back.cls).focus({ preventScroll: true });
   markDrop();
 }
@@ -1414,7 +1458,7 @@ function drawMinimap() {
     d.style.cssText += `;left:${b.x * mmScale}px;top:${b.y * mmScale}px`;
     return d;
   });
-  mm.prepend(...closedBoxes, ...cards.filter((c) => !hiddenCard(c)).map((c) => {
+  mm.prepend(...closedBoxes, ...[...cards].sort((a, b) => (a.z || 0) - (b.z || 0)).filter((c) => !hiddenCard(c)).map((c) => {
     const d = el("div", "mm-card");
     d.dataset.kind = c.kind;
     tint(d, c.color);

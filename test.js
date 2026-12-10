@@ -140,4 +140,13 @@ assert.deepStrictEqual([p.download, p.deleteRemote, p.dropTombs], [[], [{ id: U,
 p = L.planSync([], [], [{ id: V, sha: "a" }], {});
 assert.deepStrictEqual([p.deleteRemote, p.dropTombs], [[], [V]]);
 
+// 앞뒤 순서: 그룹 블록 올리기·뒤로
+{
+  const it = [{ id: "a", z: 1 }, { id: "b", z: 2 }, { id: "c", z: 3 }, { id: "d", z: 4 }];
+  assert.deepStrictEqual(L.topBlock(it, new Set(["a", "c"])), ["a", "c"]);
+  assert.strictEqual(L.topBlock(it, new Set(["c", "d"])), null);
+  assert.deepStrictEqual([...L.backZ(it, new Set(["c", "d"]))], [["c", 1], ["d", 2], ["a", 3], ["b", 4]]);
+  assert.deepStrictEqual([...L.sendFirstZ([it[1], it[3], it[2]], "d")], [["d", 2], ["b", 3], ["c", 4]]);
+}
+
 console.log("ok");

@@ -268,12 +268,12 @@ body.selecting .sel { display: inline-block; }
 body.selecting .card-body { cursor: var(--cur, default); }
 .measure { position: absolute; left: -99999px; top: 0; visibility: hidden; width: max-content; max-width: 2000px; }
 
-/* 그룹 틀: 카드 뒤에 깔리고 클릭은 통과, 이름표만 눌린다. 그룹 색(--gc)이 있으면 옅은 배경 + 진한 테두리 */
+/* 그룹 틀: 자기 그룹 카드 바로 아래층(z-index는 JS가 지정)에 깔리고 클릭은 통과, 이름표만 눌린다. 그룹 색(--gc)이 있으면 옅은 배경 + 진한 테두리 */
 .group-frame {
   position: absolute; z-index: -1; pointer-events: none; border-radius: var(--radius-lg);
-  border: 1.5px dashed color-mix(in srgb, var(--accent) 55%, transparent); background: color-mix(in srgb, var(--accent) 5%, transparent);
+  border: 1.5px dashed color-mix(in srgb, var(--accent) 55%, transparent); background: color-mix(in srgb, var(--accent) 4%, transparent);
 }
-.group-frame.colored { border-color: color-mix(in srgb, var(--gc) 55%, var(--text)); background: color-mix(in srgb, var(--gc) 28%, transparent); }
+.group-frame.colored { border-color: color-mix(in srgb, var(--gc) 55%, var(--text)); background: color-mix(in srgb, var(--gc) 16%, transparent); }
 .group-frame.drop { border-style: solid; background: color-mix(in srgb, var(--gc, var(--accent)) 40%, transparent); }
 .group-frame.leave { opacity: 0.3; }
 .group-label {
